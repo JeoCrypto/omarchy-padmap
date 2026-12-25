@@ -71,7 +71,7 @@ Panel {
     id: watcher
     running: true
     stdinEnabled: true
-    command: ["python3", "-I", root.folder + "/bin/padmap-ctl", "watch"]
+    command: ["/usr/bin/python3", "-I", root.folder + "/bin/padmap-ctl", "watch"]
     stdout: SplitParser { onRead: function(line) { root.take(line) } }
     onExited: again.start()
   }
