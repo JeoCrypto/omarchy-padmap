@@ -1,0 +1,2 @@
+# Start the Xbox pad bridge once the nintendo driver owns a Switch 2 Pro Controller
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", KERNELS=="0003:057E:2069.*", DRIVERS=="nintendo", TAG+="systemd", ENV{SYSTEMD_WANTS}+="switch2-xpad@%k.service"

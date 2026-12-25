@@ -1,0 +1,647 @@
+#!/usr/bin/python3 -I
+"""Present a Nintendo Switch 2 Pro Controller as an Xbox 360 pad.
+
+Chrome has no button mapping for 057e:2069, and Linux only drives it over USB.
+
+Usage: switch2-xpad eventN     wired, through the kernel's USB driver
+       switch2-xpad wireless   Bluetooth LE: waits for SYNC to be held
+
+Wireless never sends pairing commands, so the controller stays paired to its
+console. Protocol: github.com/ndeadly/switch2_controller_research
+
+Which Xbox button each button sends is in $STATE_DIRECTORY/map.json, and can be
+changed live through a socket in $RUNTIME_DIRECTORY, one JSON object per line:
+the service sends its state on every change, and takes {"map": {...}}.
+"""
+import errno
+import fcntl
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import sys
+import time
+
+EVENT = struct.Struct("llHHi")
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SYN_REPORT, SYN_DROPPED = 0, 3
+ABS_Z, ABS_RZ = 2, 5
+
+EVIOCGRAB = 0x40044590
+EVIOCGKEY = 0x80604518
+EVIOCGABS = 0x80184540
+UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
+UI_DEV_SETUP, UI_ABS_SETUP = 0x405C5503, 0x401C5504
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045567
+
+# The controller's buttons, as the kernel's USB driver reports them.
+WIRED = {
+    0x130: "A", 0x131: "B", 0x133: "X", 0x134: "Y", 0x136: "L", 0x137: "R",
+    0x138: "ZL", 0x139: "ZR", 0x13A: "Minus", 0x13B: "Plus", 0x13C: "Home",
+    0x13D: "LStick", 0x13E: "RStick", 0x132: "C", 0xA7: "Capture",
+    0x224: "GL", 0x225: "GR",
+}
+HATS = {(16, -1): "Left", (16, 1): "Right", (17, -1): "Up", (17, 1): "Down"}
+
+# What a button can send. Only gamepad inputs, never keyboard keys: the map
+# comes from an unprivileged program.
+TARGETS = {
+    "A": (EV_KEY, 0x130, 1), "B": (EV_KEY, 0x131, 1),
+    "X": (EV_KEY, 0x133, 1), "Y": (EV_KEY, 0x134, 1),
+    "LB": (EV_KEY, 0x136, 1), "RB": (EV_KEY, 0x137, 1),
+    "LT": (EV_ABS, ABS_Z, 255), "RT": (EV_ABS, ABS_RZ, 255),
+    "View": (EV_KEY, 0x13A, 1), "Menu": (EV_KEY, 0x13B, 1),
+    "Xbox": (EV_KEY, 0x13C, 1), "LS": (EV_KEY, 0x13D, 1),
+    "RS": (EV_KEY, 0x13E, 1), "Left": (EV_ABS, 16, -1),
+    "Right": (EV_ABS, 16, 1), "Up": (EV_ABS, 17, -1), "Down": (EV_ABS, 17, 1),
+}
+NOTHING = ""
+
+# By position: Nintendo's A/B and X/Y sit the other way round from Xbox's.
+DEFAULT_MAP = {
+    "B": "A", "A": "B", "Y": "X", "X": "Y", "L": "LB", "R": "RB",
+    "ZL": "LT", "ZR": "RT", "Minus": "View", "Plus": "Menu", "Home": "Xbox",
+    "LStick": "LS", "RStick": "RS", "Up": "Up", "Down": "Down",
+    "Left": "Left", "Right": "Right",
+    "Capture": NOTHING, "C": NOTHING, "GL": NOTHING, "GR": NOTHING,
+}
+
+STICK, TRIGGER, HAT = (-32768, 32767, 16, 128), (0, 255, 0, 0), (-1, 1, 0, 0)
+AXES = {0: STICK, 1: STICK, 3: STICK, 4: STICK,
+        ABS_Z: TRIGGER, ABS_RZ: TRIGGER, 16: HAT, 17: HAT}
+STICK_AXES = (0, 1, 3, 4)
+
+
+def checked_map(data):
+    """Return a complete map from untrusted JSON, or raise ValueError."""
+    if not isinstance(data, dict):
+        raise ValueError("the map is not an object")
+    for source, target in data.items():
+        if source not in DEFAULT_MAP:
+            raise ValueError(f"no such button: {source!r:.40}")
+        if not isinstance(target, str) or (target != NOTHING and target not in TARGETS):
+            raise ValueError(f"cannot send {target!r:.40}")
+    return {**DEFAULT_MAP, **data}
+
+
+def pad_state(pressed, mapping, sticks):
+    """What the Xbox pad shows: {(type, code): value}.
+
+    Two buttons may send the same input; opposite directions cancel out.
+    """
+    state = {(kind, code): 0 for kind, code, _ in TARGETS.values()}
+    for source in pressed:
+        target = TARGETS.get(mapping[source])
+        if target:
+            kind, code, value = target
+            hat = code in (16, 17)
+            state[kind, code] = state[kind, code] + value if hat else value
+    for hat in ((EV_ABS, 16), (EV_ABS, 17)):
+        state[hat] = max(-1, min(1, state[hat]))
+    for axis, value in sticks.items():
+        state[EV_ABS, axis] = value
+    return state
+
+
+def create_pad():
+    fd = os.open("/dev/uinput", os.O_WRONLY)
+    for kind in (EV_KEY, EV_ABS):
+        fcntl.ioctl(fd, UI_SET_EVBIT, kind)
+    for kind, code, _ in TARGETS.values():
+        if kind == EV_KEY:
+            fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+    for code, (low, high, fuzz, flat) in AXES.items():
+        fcntl.ioctl(fd, UI_SET_ABSBIT, code)
+        fcntl.ioctl(fd, UI_ABS_SETUP,
+                    struct.pack("H2x6i", code, 0, low, high, fuzz, flat, 0))
+    fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack(
+        "4H80sI", 3, 0x045E, 0x028E, 0x0114, b"Microsoft X-Box 360 pad", 0))
+    fcntl.ioctl(fd, UI_DEV_CREATE)
+    return fd
+
+
+def emit(fd, events):
+    if events:
+        events = [*events, (EV_SYN, SYN_REPORT, 0)]
+        os.write(fd, b"".join(EVENT.pack(0, 0, *event) for event in events))
+
+
+class Control:
+    """The map, and the socket a mapping window reads and changes it through."""
+
+    MOST_CLIENTS, LONGEST_LINE = 8, 8192
+
+    def __init__(self, transport, name):
+        self.transport = transport
+        self.connected, self.pressed = False, frozenset()
+        self.file = os.path.join(os.environ["STATE_DIRECTORY"], "map.json")
+        self.map = dict(DEFAULT_MAP)
+        try:
+            with open(self.file, encoding="utf-8") as saved:
+                self.map = checked_map(json.load(saved))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            log("ignoring the saved map:", error)
+        self.clients = {}
+        self.path = os.path.join(os.environ["RUNTIME_DIRECTORY"], name + ".sock")
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.setblocking(False)
+        # Named only once it listens, so whoever watches the folder can connect.
+        early = self.path + ".new"
+        for leftover in (early, self.path):
+            if os.path.lexists(leftover):
+                os.unlink(leftover)
+        mask = os.umask(0o117)
+        try:
+            self.server.bind(early)
+        finally:
+            os.umask(mask)
+        self.server.listen(4)
+        os.rename(early, self.path)
+
+    def close(self):
+        for client in list(self.clients):
+            self.drop(client)
+        self.server.close()
+        if os.path.lexists(self.path):
+            os.unlink(self.path)
+
+    def drop(self, client):
+        del self.clients[client]
+        client.close()
+
+    def send(self, client, message):
+        try:
+            # A window that stops reading is dropped rather than waited for.
+            data = json.dumps(message).encode() + b"\n"
+            if client.send(data) != len(data):
+                self.drop(client)
+        except OSError:
+            self.drop(client)
+
+    def state(self):
+        return {"transport": self.transport, "connected": self.connected,
+                "pressed": sorted(self.pressed), "map": self.map}
+
+    def publish(self, connected, pressed=frozenset()):
+        if (connected, pressed) != (self.connected, self.pressed):
+            self.connected, self.pressed = connected, pressed
+            self.tell_all()
+
+    def tell_all(self):
+        for client in list(self.clients):
+            self.send(client, self.state())
+
+    def save(self, mapping):
+        early = f"{self.file}.{os.getpid()}"
+        with open(early, "w", encoding="utf-8") as file:
+            json.dump(mapping, file, indent=2)
+        os.replace(early, self.file)
+
+    def request(self, client, line):
+        try:
+            message = json.loads(line)
+            if not isinstance(message, dict) or "map" not in message:
+                raise ValueError("expected a map")
+            mapping = checked_map(message["map"])
+            self.save(mapping)
+        except (OSError, ValueError, RecursionError) as error:
+            self.send(client, {"error": str(error)})
+            return
+        self.map = mapping
+        self.tell_all()
+
+    def read(self, client):
+        try:
+            data = client.recv(4096)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        waiting = self.clients[client] + data
+        if not data or len(waiting) > self.LONGEST_LINE:
+            self.drop(client)
+            return
+        *lines, self.clients[client] = waiting.split(b"\n")
+        for line in lines:
+            if client in self.clients:
+                self.request(client, line)
+
+    def wait(self, source, timeout=None):
+        """Serve windows until source is readable; False if time runs out."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            left = None if deadline is None else max(0, deadline - time.monotonic())
+            ready = select.select([source, self.server, *self.clients], [], [], left)[0]
+            for item in ready:
+                if item is self.server:
+                    try:
+                        client = self.server.accept()[0]
+                    except OSError:
+                        continue
+                    if len(self.clients) >= self.MOST_CLIENTS:
+                        client.close()
+                        continue
+                    client.setblocking(False)
+                    self.clients[client] = b""
+                    self.send(client, self.state())
+                elif item in self.clients:
+                    self.read(item)
+            if source in ready:
+                return True
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+
+
+class Pad:
+    """The virtual Xbox pad, sent only what changed."""
+
+    def __init__(self, control):
+        self.control, self.sent, self.fd = control, {}, create_pad()
+
+    def show(self, pressed, sticks):
+        state = pad_state(pressed, self.control.map, sticks)
+        emit(self.fd, [(*key, value) for key, value in state.items()
+                       if self.sent.get(key) != value])
+        self.sent = state
+        self.control.publish(True, frozenset(pressed))
+
+    def close(self):
+        fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        os.close(self.fd)
+        self.control.publish(False)
+
+
+# --- Wired ------------------------------------------------------------------
+
+
+class WiredState:
+    """What is held on the USB controller, kept up to date event by event."""
+
+    def __init__(self):
+        self.pressed, self.sticks = set(), {}
+
+    def apply(self, kind, code, value):
+        if kind == EV_KEY and code in WIRED and value in (0, 1):
+            (self.pressed.add if value else self.pressed.discard)(WIRED[code])
+        elif kind == EV_ABS and code in STICK_AXES:
+            self.sticks[code] = value
+        elif kind == EV_ABS and code in (16, 17):
+            self.pressed -= {HATS[code, -1], HATS[code, 1]}
+            if value:
+                self.pressed.add(HATS[code, value])
+
+    def read_all(self, source):
+        """Ask for everything held right now, for startup and lost events."""
+        raw = bytearray(96)
+        fcntl.ioctl(source, EVIOCGKEY, raw)
+        held = int.from_bytes(raw, "little")
+        for code in WIRED:
+            self.apply(EV_KEY, code, held >> code & 1)
+        for code in (*STICK_AXES, 16, 17):
+            raw = bytearray(24)
+            fcntl.ioctl(source, EVIOCGABS + code, raw)
+            self.apply(EV_ABS, code, struct.unpack("6i", raw)[0])
+
+
+def forward(source, pad, control):
+    held, dropped = WiredState(), False
+    held.read_all(source)
+    pad.show(held.pressed, held.sticks)
+    while True:
+        control.wait(source)
+        for _, _, kind, code, value in EVENT.iter_unpack(os.read(source, EVENT.size * 64)):
+            if kind == EV_SYN and code == SYN_DROPPED:
+                dropped = True
+            elif kind == EV_SYN and code == SYN_REPORT:
+                if dropped:
+                    held.read_all(source)
+                    dropped = False
+                pad.show(held.pressed, held.sticks)
+            elif not dropped:
+                held.apply(kind, code, value)
+
+
+def wired(name):
+    source = pad = control = None
+    try:
+        source = os.open("/dev/input/" + name, os.O_RDONLY)
+        # Exclusive, so games don't also see the unmapped original.
+        fcntl.ioctl(source, EVIOCGRAB, 1)
+        control = Control("wired", name)
+        pad = Pad(control)
+        forward(source, pad, control)
+    except OSError as error:
+        if error.errno != errno.ENODEV:  # ENODEV is simply an unplug
+            raise
+    finally:
+        if pad:
+            pad.close()
+        if control:
+            control.close()
+
+
+# --- Wireless ---------------------------------------------------------------
+
+# Advertised while SYNC is held: Nintendo, 057e:2069, no host address. With a
+# console's address there instead, the controller is calling that console.
+SYNC_ADVERT = bytes.fromhex("5305 01 00 03 7e05 6920 00 01 00 000000000000")
+MGMT_REPLY, MGMT_STATUS = 0x0001, 0x0002
+MGMT_INDEX_REMOVED, MGMT_NEW_SETTINGS = 0x0005, 0x0006
+MGMT_DEVICE_FOUND, MGMT_MONITOR_FOUND = 0x0012, 0x002F
+POWERED_AND_LE = 1 << 0 | 1 << 9
+
+REPORT, REPORT_CCCD = 0x000A, 0x000B
+COMMAND, ANSWER, ANSWER_CCCD = 0x0014, 0x001A, 0x001B
+IDLE_SECONDS = 15 * 60
+
+# (byte, bit) in the report's four button bytes.
+WIRELESS = {
+    (0, 0x01): "Y", (0, 0x02): "X", (0, 0x04): "B", (0, 0x08): "A",
+    (0, 0x40): "R", (0, 0x80): "ZR", (1, 0x01): "Minus", (1, 0x02): "Plus",
+    (1, 0x04): "RStick", (1, 0x08): "LStick", (1, 0x10): "Home",
+    (1, 0x20): "Capture", (1, 0x40): "C", (2, 0x01): "Down", (2, 0x02): "Up",
+    (2, 0x04): "Right", (2, 0x08): "Left", (2, 0x40): "L", (2, 0x80): "ZL",
+    (3, 0x01): "GR", (3, 0x02): "GL",
+}
+
+
+def log(*parts):
+    print(*parts, flush=True)
+
+
+def pair12(data):
+    value = int.from_bytes(data[:3], "little")
+    return value & 0xFFF, value >> 12
+
+
+class Calibration:
+    """Centre and travel of one stick, from the controller's own memory."""
+
+    def __init__(self, data=None):
+        self.centre, self.up, self.down = (2048, 2048), (1500, 1500), (1500, 1500)
+        if data:
+            values = [pair12(data[i:]) for i in (0, 3, 6)]
+            if all(1000 < v < 3100 for v in values[0]) and all(
+                    500 < v < 2500 for pair in values[1:] for v in pair):
+                self.centre, self.up, self.down = values
+
+    def apply(self, data):
+        out = []
+        for i, raw in enumerate(pair12(data)):
+            offset = raw - self.centre[i]
+            travel = self.up[i] if offset > 0 else self.down[i]
+            out.append(max(-32767, min(32767, offset * 32767 // travel)))
+        return out[0], -out[1]  # Linux counts up as negative
+
+
+def read_report(report, left, right):
+    """Return the buttons held and the stick axes in one input report."""
+    pressed = {name for (i, bit), name in WIRELESS.items() if report[4 + i] & bit}
+    x, y = left.apply(report[10:])
+    rx, ry = right.apply(report[13:])
+    return pressed, {0: x, 1: y, 3: rx, 4: ry}
+
+
+class Listener:
+    """Has the kernel listen passively for a controller with SYNC held."""
+
+    def __init__(self, control):
+        self.control = control
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW,
+                                  socket.BTPROTO_HCI)
+        self.sock.bind((socket.HCI_DEV_NONE, socket.HCI_CHANNEL_CONTROL))
+
+    def command(self, opcode, index, data=b""):
+        self.sock.send(struct.pack("<HHH", opcode, index, len(data)) + data)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if not select.select([self.sock], [], [], 1)[0]:
+                continue
+            packet = self.sock.recv(2048)
+            event = struct.unpack_from("<H", packet)[0]
+            if (event in (MGMT_REPLY, MGMT_STATUS)
+                    and struct.unpack_from("<H", packet, 6)[0] == opcode):
+                if packet[8]:
+                    raise RuntimeError(f"mgmt {opcode:#06x}: status {packet[8]:#x}")
+                return packet[9:]
+        raise TimeoutError(f"mgmt {opcode:#06x}: no reply")
+
+    def adapter(self):
+        """Return (index, address) of the first usable adapter, or None."""
+        listing = self.command(0x0003, 0xFFFF)
+        for (index,) in struct.iter_unpack("<H", listing[2:]):
+            info = self.command(0x0004, index)
+            if struct.unpack_from("<I", info, 13)[0] & POWERED_AND_LE == POWERED_AND_LE:
+                return index, ":".join(f"{b:02X}" for b in info[5::-1])
+        return None
+
+    def wait(self, index):
+        """Block until a controller appears; None if the adapter changed."""
+        pattern = struct.pack("BBBB31s", 1, 0xFF, 0, len(SYNC_ADVERT), SYNC_ADVERT)
+        monitor = self.command(0x0052, index, pattern)[:2]
+        try:
+            while True:
+                self.control.wait(self.sock)
+                packet = self.sock.recv(2048)
+                event, where = struct.unpack_from("<HH", packet)
+                if where != index:
+                    continue
+                if event in (MGMT_INDEX_REMOVED, MGMT_NEW_SETTINGS):
+                    return None
+                skip = {MGMT_DEVICE_FOUND: 6, MGMT_MONITOR_FOUND: 8}.get(event)
+                if skip and SYNC_ADVERT in packet[skip + 14:]:
+                    address = packet[skip:skip + 6][::-1]
+                    return ":".join(f"{b:02X}" for b in address), packet[skip + 6]
+        finally:
+            try:
+                self.command(0x0053, index, monitor)
+            except (OSError, RuntimeError):
+                pass  # the adapter, and the monitor with it, is gone
+
+
+class Link:
+    """A raw ATT connection; BlueZ would try standard pairing and be dropped."""
+
+    def __init__(self, control, index, host, address, kind):
+        self.control, self.index = control, index
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET,
+                                  socket.BTPROTO_L2CAP)
+        try:
+            self.sock.setsockopt(274, 4, struct.pack("BB", 1, 0))  # BT_SECURITY_LOW
+            self.sock.bind((host, 0, 4, socket.BDADDR_LE_PUBLIC))
+            self.sock.settimeout(5)
+            self.sock.connect((address, 0, 4, kind))
+            self.handle = struct.unpack_from("H", self.sock.getsockopt(6, 2, 8))[0]
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def receive(self, timeout):
+        if not self.control.wait(self.sock, timeout):
+            return None
+        packet = self.sock.recv(512)
+        if not packet:
+            raise ConnectionError("link closed")
+        if packet[0] == 0x02:  # its MTU request
+            self.sock.send(struct.pack("<BH", 0x03, 247))
+        return packet
+
+    def until(self, test, what):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            packet = self.receive(0.5)
+            if packet and test(packet):
+                return packet
+        raise TimeoutError(f"no answer: {what}")
+
+    def notify(self, cccd):
+        self.sock.send(struct.pack("<BHH", 0x12, cccd, 1))
+        self.until(lambda p: p[0] == 0x13, f"subscribe {cccd:#06x}")
+
+    def run(self, command, sub, data):
+        self.sock.send(struct.pack("<BH", 0x52, COMMAND) + bytes(
+            [command, 0x91, 1, sub, 0, len(data), 0, 0]) + data)
+        head = struct.pack("<BHB", 0x1B, ANSWER, command)
+        return self.until(lambda p: p.startswith(head), f"command {command:#04x}")[11:]
+
+    def stick(self, user, factory):
+        def read(address, size):
+            answer = self.run(0x02, 0x04, struct.pack("<B3xI", size, address)
+                              .replace(b"\0", b"\x7e", 1))
+            if struct.unpack_from("<I", answer, 4)[0] != address:
+                raise RuntimeError("wrong memory block")
+            return answer[8:8 + size]
+        own = read(user, 11)
+        return Calibration(own[2:] if own[:2] == b"\xb2\xa1" else read(factory, 9))
+
+    def speed_up(self):
+        """Ask for 7.5 ms between reports on this link only; default is 45."""
+        with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW,
+                           socket.BTPROTO_HCI) as hci:
+            hci.setsockopt(0, 2, struct.pack("IIIH2x", 1 << 4, 1 << 15, 1 << 30, 0))
+            hci.bind((self.index,))
+            hci.send(struct.pack("<BHB7H", 1, 0x2013, 14, self.handle, 6, 6, 0, 300, 0, 0))
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if not select.select([hci], [], [], 0.5)[0]:
+                    continue
+                p = hci.recv(260)
+                if p[1] == 0x3E and p[3] == 3 and p[5:7] == struct.pack("<H", self.handle):
+                    return struct.unpack_from("<H", p, 7)[0] * 1.25 if not p[4] else None
+        return None
+
+
+def play(link, control):
+    """Forward reports until the controller leaves; log how the link did."""
+    link.sock.send(struct.pack("<BH", 0x02, 247))
+    link.until(lambda p: p[0] == 0x03, "MTU")
+    link.notify(ANSWER_CCCD)
+    try:
+        left, right = link.stick(0x1FC040, 0x130A8), link.stick(0x1FC060, 0x130E8)
+        link.run(0x09, 0x07, b"\x01\0\0\0")  # player 1 light
+    except (TimeoutError, RuntimeError) as error:
+        log("using default stick calibration:", error)
+        left, right = Calibration(), Calibration()
+    log(f"stick centres {left.centre} {right.centre}")
+    link.notify(REPORT_CCCD)
+    log("link interval:", link.speed_up() or "unchanged", "ms")
+
+    pad = Pad(control)
+    head = struct.pack("<BH", 0x1B, REPORT)
+    resting, gaps = None, {}
+    start = last = active = time.monotonic()
+    reason = "stopped"
+    try:
+        while True:
+            packet = link.receive(5)
+            now = time.monotonic()
+            if packet is None:
+                reason = "no reports for 5 s"
+                return
+            if not packet.startswith(head) or len(packet) < 19:
+                continue
+            gap = int((now - last) * 1000)
+            gaps[gap] = gaps.get(gap, 0) + 1
+            last = now
+            pressed, sticks = read_report(packet[3:], left, right)
+            pad.show(pressed, sticks)
+            if (resting is None or pressed != resting[0] or any(
+                    abs(sticks[axis] - resting[1][axis]) > 2000 for axis in sticks)):
+                resting, active = (pressed, sticks), now
+            elif now - active > IDLE_SECONDS:
+                reason = "idle"
+                return
+    except OSError as error:
+        reason = str(error)
+    finally:
+        pad.close()
+        total, seconds = sum(gaps.values()), max(last - start, 0.001)
+        seen = p99 = 0
+        for p99 in sorted(gaps):
+            seen += gaps[p99]
+            if seen >= total * 0.99:
+                break
+        log(f"session ended ({reason}): {seconds / 60:.1f} min, "
+            f"{total / seconds:.0f} reports/s, 99% of gaps <= {p99} ms, "
+            f"over 50 ms: {sum(n for g, n in gaps.items() if g > 50)}, "
+            f"longest {max(gaps, default=0)} ms")
+
+
+def wireless():
+    control = Control("wireless", "wireless")
+    try:
+        serve_wireless(control)
+    finally:
+        control.close()
+
+
+def serve_wireless(control):
+    listener = Listener(control)
+    waiting = False
+    while True:
+        adapter = listener.adapter()
+        if not adapter:
+            time.sleep(5)
+            continue
+        index, host = adapter
+        if not waiting:
+            log("waiting for SYNC")
+            waiting = True
+        found = listener.wait(index)
+        if not found:
+            time.sleep(1)
+            continue
+        waiting = False
+        for _ in range(3):
+            try:
+                link = Link(control, index, host, *found)
+                break
+            except OSError as error:
+                log("connect failed:", error)
+                time.sleep(0.5)
+        else:
+            continue
+        log("controller connected")
+        try:
+            play(link, control)
+        except OSError as error:
+            log("setup failed:", error)
+        finally:
+            link.sock.close()
+        time.sleep(2)  # let the link finish closing
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    if sys.argv[1] == "wireless":
+        wireless()
+    else:
+        wired(os.path.basename(sys.argv[1]))
+
+
+if __name__ == "__main__":
+    main()

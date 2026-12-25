@@ -1,0 +1,24 @@
+[Unit]
+Description=Switch 2 Pro Controller as an Xbox 360 pad (%i)
+BindsTo=dev-input-%i.device
+After=dev-input-%i.device
+
+[Service]
+ExecStart=/usr/local/bin/switch2-xpad %i
+Restart=on-failure
+RestartSec=1
+# The settings socket is open to administrators, through its group.
+Group=wheel
+RuntimeDirectory=switch2-xpad
+RuntimeDirectoryPreserve=yes
+StateDirectory=switch2-xpad
+DevicePolicy=closed
+DeviceAllow=char-input rw
+DeviceAllow=/dev/uinput rw
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX

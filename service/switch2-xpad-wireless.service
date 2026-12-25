@@ -1,0 +1,29 @@
+[Unit]
+Description=Switch 2 Pro Controller over Bluetooth as an Xbox 360 pad
+After=bluetooth.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/switch2-xpad wireless
+Restart=on-failure
+RestartSec=5
+# The settings socket is open to administrators, through its group.
+Group=wheel
+RuntimeDirectory=switch2-xpad
+RuntimeDirectoryPreserve=yes
+StateDirectory=switch2-xpad
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_BLUETOOTH AF_UNIX
+IPAddressDeny=any
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

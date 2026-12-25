@@ -1,0 +1,24 @@
+#!/bin/bash
+# Installs the controller service, or removes it with --remove. Run as root.
+set -euo pipefail
+cd "$(dirname "$0")"
+units=/etc/systemd/system
+
+if [[ ${1:-} == --remove ]]; then
+  systemctl disable --now switch2-xpad-wireless.service || true
+  systemctl stop 'switch2-xpad@*' || true
+  rm -f /usr/local/bin/switch2-xpad "$units"/switch2-xpad{@,-wireless}.service /etc/udev/rules.d/71-switch2-xpad.rules
+  rm -rf /var/lib/switch2-xpad /run/switch2-xpad
+  systemctl daemon-reload
+  udevadm control --reload
+  exit
+fi
+
+install -Dm755 switch2-xpad /usr/local/bin/switch2-xpad
+install -Dm644 -t "$units" switch2-xpad@.service switch2-xpad-wireless.service
+install -Dm644 -t /etc/udev/rules.d 71-switch2-xpad.rules
+systemctl daemon-reload
+udevadm control --reload
+systemctl enable switch2-xpad-wireless.service
+systemctl restart switch2-xpad-wireless.service 'switch2-xpad@*'
+udevadm trigger --action=add --subsystem-match=input --property-match=ID_MODEL_ID=2069

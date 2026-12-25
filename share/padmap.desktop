@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Padmap
+Comment=Choose what your Switch 2 Pro Controller's buttons do
+Comment[da]=Vælg, hvad knapperne på din Switch 2 Pro Controller gør
+Comment[pt]=Escolhe o que fazem os botões do teu Switch 2 Pro Controller
+Exec=padmap
+Icon=padmap
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=padmap
