@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Forbundet via Bluetooth",
+  "cable": "Forbundet med kabel",
+  "waiting": "Hold SYNC nede på controlleren, eller tilslut den",
+  "battery": "Batteri omkring %1 %",
+  "profile": "Profil",
+  "faces": "A, B, X og Y",
+  "letter": "Efter bogstav",
+  "position": "Efter placering",
+  "rumble": "Vibration",
+  "try": "Prøv",
+  "edit": "Rediger knapper",
+  "setup": "Afslut opsætningen",
+  "setup-hint": "Padmap skal bruge sin controllertjeneste. Opsætningen åbner i en terminal og beder om din adgangskode.",
+  "denied": "Kun administratorer af denne computer kan ændre controlleren."
+}

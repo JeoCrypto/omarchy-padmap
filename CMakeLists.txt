@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -24,13 +24,19 @@ target_compile_options(padmap_core PUBLIC -Wall -Wextra)
 add_executable(padmap src/main.cpp src/resources.qrc)
 target_link_libraries(padmap PRIVATE padmap_core)
 
-# The tests load the real Main.qml, so they carry the resources too.
-enable_testing()
-add_executable(padmap_tests tests/padmap_tests.cpp src/resources.qrc)
-target_link_libraries(padmap_tests PRIVATE padmap_core Qt6::Test)
-add_test(NAME padmap_tests COMMAND padmap_tests)
-add_test(NAME service_tests COMMAND /usr/bin/python3 -IB ${CMAKE_SOURCE_DIR}/tests/service_tests.py)
-set_tests_properties(padmap_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+option(BUILD_TESTING "Build the tests" ON)
+if(BUILD_TESTING)
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+
+  # The tests load the real Main.qml, so they carry the resources too.
+  enable_testing()
+  add_executable(padmap_tests tests/padmap_tests.cpp src/resources.qrc)
+  target_link_libraries(padmap_tests PRIVATE padmap_core Qt6::Test)
+  add_test(NAME padmap_tests COMMAND padmap_tests)
+  add_test(NAME service_tests COMMAND /usr/bin/python3 -IB ${CMAKE_SOURCE_DIR}/tests/service_tests.py)
+  add_test(NAME ctl_tests COMMAND /usr/bin/python3 -IB ${CMAKE_SOURCE_DIR}/tests/ctl_tests.py)
+  set_tests_properties(padmap_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endif()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

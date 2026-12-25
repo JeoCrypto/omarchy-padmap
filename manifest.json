@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.jeocrypto.padmap",
+  "name": "Padmap",
+  "version": "1.0.0",
+  "author": "JeoCrypto",
+  "description": "Play with a Switch 2 Pro Controller: battery, a profile per game, button matching and rumble from the bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {"barWidget": "Panel.qml"},
+  "barWidget": {
+    "displayName": "Padmap",
+    "description": "Switch 2 Pro Controller status, profiles and rumble",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

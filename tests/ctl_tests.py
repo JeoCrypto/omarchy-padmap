@@ -1,0 +1,97 @@
+#!/usr/bin/python3 -IB
+"""padmap-ctl against the real settings socket, without a controller."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CTL = os.path.join(HERE, "../bin/padmap-ctl")
+loader = importlib.machinery.SourceFileLoader("service", os.path.join(HERE, "../service/switch2-xpad"))
+s = importlib.util.module_from_spec(importlib.util.spec_from_loader("service", loader))
+loader.exec_module(s)
+
+
+class Ctl(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = os.path.join(folder.name, "service")
+        self.env = {**os.environ, "PADMAP_RUNTIME_DIR": self.folder}
+
+    def serve(self):
+        os.makedirs(self.folder, exist_ok=True)
+        os.environ["STATE_DIRECTORY"] = os.environ["RUNTIME_DIRECTORY"] = self.folder
+        control = s.Control("wireless", "wireless")
+        control.settings = s.checked_settings(
+            {"profiles": {"Default": {}, "Forza": {}}}, s.DEFAULT_SETTINGS)
+        stop, stopped = socket.socketpair()
+        thread = threading.Thread(target=control.wait, args=(stopped,))
+        thread.start()
+
+        def end():
+            stop.send(b"x")
+            thread.join(5)
+            control.close()
+            stop.close()
+            stopped.close()
+        self.addCleanup(end)
+        return control
+
+    def run_ctl(self, *command):
+        return subprocess.run([CTL, *command], env=self.env, capture_output=True, text=True, timeout=10)
+
+    def test_without_the_service(self):
+        self.assertFalse(json.loads(self.run_ctl("status").stdout)["running"])
+        result = self.run_ctl("next")
+        self.assertEqual((result.returncode, result.stderr),
+                         (1, "padmap-ctl: the controller service isn't running\n"))
+
+    def test_commands(self):
+        control = self.serve()
+        tested = threading.Event()
+        control.on_test = tested.set
+        self.assertEqual(self.run_ctl("profile", "Forza").returncode, 0)
+        self.assertEqual(control.settings["profile"], "Forza")
+        self.run_ctl("faces", "letter")
+        self.assertEqual((control.map["A"], control.map["L"]), ("A", "LB"))
+        self.assertEqual(control.settings["profiles"]["Default"]["A"], "B")
+        self.run_ctl("next")
+        self.assertEqual(control.settings["profile"], "Default")
+        self.run_ctl("rumble", "40")
+        self.assertEqual(control.settings["rumble"], 40)
+        self.run_ctl("buzz")
+        self.assertTrue(tested.wait(5))
+        for bad in (["profile", "Nope"], ["rumble", "101"], ["rumble", "-1"], ["faces", "x"], ["nonsense"]):
+            self.assertEqual(self.run_ctl(*bad).returncode, 1, bad)
+
+    def test_watch_follows_the_service_and_takes_commands(self):
+        with subprocess.Popen([CTL, "watch"], env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as ctl:
+            timer = threading.Timer(15, ctl.kill)
+            timer.start()
+            self.addCleanup(timer.cancel)
+            self.assertFalse(json.loads(ctl.stdout.readline())["running"])
+            control = self.serve()  # its folder appears only now
+            status = json.loads(ctl.stdout.readline())
+            self.assertEqual((status["running"], status["profiles"]), (True, ["Default", "Forza"]))
+            ctl.stdin.write('nonsense\n["nonsense"]\n5\n["profile", "Forza"]\n')
+            ctl.stdin.flush()
+            self.assertEqual(json.loads(ctl.stdout.readline())["profile"], "Forza")
+            control.publish(True, frozenset({"B"}))
+            self.assertTrue(json.loads(ctl.stdout.readline())["connected"])
+            # A press changes nothing the bar shows, so it says nothing.
+            control.publish(True, frozenset({"A"}))
+            control.show_battery(65)
+            self.assertEqual(json.loads(ctl.stdout.readline())["battery"], 65)
+            ctl.stdin.close()
+            self.assertEqual(ctl.wait(5), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

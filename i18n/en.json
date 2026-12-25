@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Connected over Bluetooth",
+  "cable": "Connected with a cable",
+  "waiting": "Hold SYNC on the controller, or plug it in",
+  "battery": "Battery about %1%",
+  "profile": "Profile",
+  "faces": "A, B, X and Y",
+  "letter": "By letter",
+  "position": "By position",
+  "rumble": "Rumble",
+  "try": "Try it",
+  "edit": "Edit buttons",
+  "setup": "Finish setting up",
+  "setup-hint": "Padmap needs its controller service. Setup opens in a terminal and asks for your password.",
+  "denied": "Only administrators of this computer can change the controller."
+}

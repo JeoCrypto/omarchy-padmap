@@ -7,9 +7,9 @@ import QtQuick.Shapes
 ApplicationWindow {
     id: win
     width: 1080
-    height: 680
+    height: 760
     minimumWidth: 860
-    minimumHeight: 600
+    minimumHeight: 720
     visible: true
     title: "Padmap"
     color: theme.background
@@ -89,16 +89,37 @@ ApplicationWindow {
         function onButtonPressed(source) { win.selected = source }
     }
 
-    Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Down"; onActivated: win.selectNext(1) }
-    Shortcut { sequence: "Up"; onActivated: win.selectNext(-1) }
-    Shortcut { sequence: "Right"; enabled: backend.running; onActivated: win.sendNext(win.rightToLeft ? -1 : 1) }
-    Shortcut { sequence: "Left"; enabled: backend.running; onActivated: win.sendNext(win.rightToLeft ? 1 : -1) }
-    Shortcut { sequence: "P"; onActivated: backend.applyPreset("position") }
-    Shortcut { sequence: "L"; onActivated: backend.applyPreset("letter") }
-    Shortcut { sequences: [StandardKey.Undo]; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; onActivated: backend.redo() }
+    // Off while a profile is being named or removed.
+    readonly property bool keys: !naming.opened && !removing.opened
+    function nameProfile(renaming) {
+        naming.renaming = renaming
+        naming.open()
+    }
+
+    Shortcut { sequence: "N"; enabled: win.keys && backend.running; onActivated: win.nameProfile(false) }
+    Shortcut { sequence: "F2"; enabled: win.keys && backend.running; onActivated: win.nameProfile(true) }
+    Shortcut { sequence: "Delete"; enabled: win.keys && backend.profiles.length > 1; onActivated: removing.open() }
+    Shortcut { sequence: "T"; enabled: win.keys; onActivated: backend.testRumble() }
+    Instantiator {
+        model: 9
+        delegate: Shortcut {
+            required property int index
+            sequence: String(index + 1)
+            enabled: win.keys && index < backend.profiles.length
+            onActivated: backend.profile = backend.profiles[index]
+        }
+    }
+    Shortcut { sequence: "?"; enabled: win.keys; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Q"; enabled: win.keys; onActivated: Qt.quit() }
+    Shortcut { sequence: "Down"; enabled: win.keys; onActivated: win.selectNext(1) }
+    Shortcut { sequence: "Up"; enabled: win.keys; onActivated: win.selectNext(-1) }
+    Shortcut { sequence: "Right"; enabled: win.keys && backend.running; onActivated: win.sendNext(win.rightToLeft ? -1 : 1) }
+    Shortcut { sequence: "Left"; enabled: win.keys && backend.running; onActivated: win.sendNext(win.rightToLeft ? 1 : -1) }
+    Shortcut { sequence: "P"; enabled: win.keys; onActivated: backend.applyPreset("position") }
+    Shortcut { sequence: "L"; enabled: win.keys; onActivated: backend.applyPreset("letter") }
+    Shortcut { sequence: "U"; enabled: win.keys; onActivated: backend.original = !backend.original }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.keys; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: win.keys; onActivated: backend.redo() }
 
     // A highlighted button colors its caption by Material's own rule, so it
     // can't read on every accent; this one uses the theme's.
@@ -193,6 +214,52 @@ ApplicationWindow {
                             text: !backend.connected ? qsTr("Hold SYNC on the controller, or plug it in")
                                 : backend.wired ? qsTr("Connected with a cable") : qsTr("Connected over Bluetooth")
                         }
+                        Label {
+                            objectName: "battery"
+                            visible: backend.battery >= 0
+                            text: qsTr("Battery about %1%").arg(backend.battery.toLocaleString(Qt.locale(), "f", 0))
+                            color: backend.battery <= 10 ? theme.colors.red || theme.foreground : win.quiet
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Repeater {
+                            model: backend.profiles
+                            delegate: Choice {
+                                required property string modelData
+                                objectName: "profile-" + modelData
+                                leftPadding: 14
+                                rightPadding: 14
+                                text: modelData
+                                chosen: backend.profile === modelData
+                                onClicked: backend.profile = modelData
+                            }
+                        }
+                        Choice {
+                            objectName: "newProfile"
+                            visible: backend.profiles.length < 12
+                            leftPadding: 14
+                            rightPadding: 14
+                            text: qsTr("New profile")
+                            onClicked: win.nameProfile(false)
+                        }
+                        Choice {
+                            objectName: "renameProfile"
+                            leftPadding: 14
+                            rightPadding: 14
+                            text: qsTr("Rename")
+                            onClicked: win.nameProfile(true)
+                        }
+                        Choice {
+                            objectName: "removeProfile"
+                            visible: backend.profiles.length > 1
+                            leftPadding: 14
+                            rightPadding: 14
+                            text: qsTr("Remove")
+                            onClicked: removing.open()
+                        }
                     }
 
                     // The drawing keeps left on the left in every language.
@@ -253,6 +320,50 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         color: win.quiet
                         text: qsTr("Large: your controller. Small: what the game gets.")
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 3
+                        columnSpacing: 12
+                        rowSpacing: 0
+
+                        Label { text: qsTr("Rumble"); color: win.quiet }
+                        Slider {
+                            objectName: "rumble"
+                            Layout.fillWidth: true
+                            focusPolicy: Qt.NoFocus
+                            to: 100
+                            stepSize: 10
+                            snapMode: Slider.SnapAlways
+                            value: backend.rumble
+                            onMoved: backend.rumble = value
+                        }
+                        Choice {
+                            objectName: "tryRumble"
+                            Layout.preferredWidth: 90
+                            enabled: backend.connected
+                            opacity: enabled ? 1 : 0.5
+                            text: qsTr("Try it")
+                            onClicked: backend.testRumble()
+                        }
+
+                        Label { text: qsTr("Stick dead zone"); color: win.quiet }
+                        Slider {
+                            objectName: "deadzone"
+                            Layout.fillWidth: true
+                            focusPolicy: Qt.NoFocus
+                            to: 30
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            value: backend.deadzone
+                            onMoved: backend.deadzone = value
+                        }
+                        Label {
+                            Layout.preferredWidth: 90
+                            horizontalAlignment: Text.AlignHCenter
+                            text: qsTr("%1%").arg(backend.deadzone.toLocaleString(Qt.locale(), "f", 0))
+                        }
                     }
                 }
             }
@@ -337,10 +448,157 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.fillWidth: true
+                        text: qsTr("With a cable, games see")
+                        color: win.quiet
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Choice {
+                            objectName: "xbox"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: qsTr("Xbox pad")
+                            chosen: !backend.original
+                            onClicked: backend.original = false
+                        }
+                        Choice {
+                            objectName: "original"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: qsTr("Original")
+                            chosen: backend.original
+                            onClicked: backend.original = true
+                        }
+                    }
+                    Label {
+                        objectName: "originalNote"
+                        visible: backend.original
+                        Layout.fillWidth: true
+                        text: qsTr("With a cable your map is off, and Xbox Cloud Gaming may not work. Bluetooth is always an Xbox pad.")
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
                         text: qsTr("Press ? for shortcuts")
                         color: win.quiet
                         wrapMode: Text.Wrap
                     }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: naming
+        objectName: "naming"
+        property bool renaming: false
+        readonly property bool valid: backend.canName(nameField.text)
+        function accept() {
+            if (!valid)
+                return
+            if (renaming)
+                backend.renameProfile(nameField.text)
+            else
+                backend.addProfile(nameField.text)
+            close()
+        }
+        anchors.centerIn: Overlay.overlay
+        width: 380
+        modal: true
+        focus: true
+        padding: 24
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        onAboutToShow: {
+            nameField.text = renaming ? backend.profile : ""
+            nameField.selectAll()
+            nameField.forceActiveFocus()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 16
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            TextField {
+                id: nameField
+                objectName: "nameField"
+                Layout.fillWidth: true
+                maximumLength: 24
+                placeholderText: naming.renaming ? qsTr("New name") : qsTr("Name, such as the game")
+                onAccepted: naming.accept()
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Choice {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    text: qsTr("Cancel")
+                    onClicked: naming.close()
+                }
+                Choice {
+                    objectName: "acceptName"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    enabled: naming.valid
+                    opacity: enabled ? 1 : 0.5
+                    chosen: true
+                    text: naming.renaming ? qsTr("Rename") : qsTr("Create")
+                    onClicked: naming.accept()
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: removing
+        objectName: "removing"
+        anchors.centerIn: Overlay.overlay
+        width: 380
+        modal: true
+        focus: true
+        padding: 24
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 16
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Remove the profile “%1”? This can't be undone.").arg(backend.profile)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Choice {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    chosen: true
+                    text: qsTr("Keep")
+                    onClicked: removing.close()
+                }
+                Choice {
+                    objectName: "confirmRemove"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    text: qsTr("Remove")
+                    onClicked: { backend.removeProfile(); removing.close() }
                 }
             }
         }
@@ -372,8 +630,14 @@ ApplicationWindow {
                     { keys: "← →", action: qsTr("Change what it sends") },
                     { keys: "P", action: qsTr("Match A, B, X and Y by position") },
                     { keys: "L", action: qsTr("Match A, B, X and Y by letter") },
+                    { keys: "U", action: qsTr("Switch between Xbox pad and original, with a cable") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
+                    { keys: "1 – 9", action: qsTr("Use a profile") },
+                    { keys: "N", action: qsTr("New profile, from this one") },
+                    { keys: "F2", action: qsTr("Rename the profile") },
+                    { keys: "Delete", action: qsTr("Remove the profile") },
+                    { keys: "T", action: qsTr("Try the rumble") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

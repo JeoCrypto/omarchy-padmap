@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Ligado por Bluetooth",
+  "cable": "Ligado por cabo",
+  "waiting": "Mantém o SYNC do comando premido, ou liga-o por cabo",
+  "battery": "Bateria a cerca de %1%",
+  "profile": "Perfil",
+  "faces": "A, B, X e Y",
+  "letter": "Por letra",
+  "position": "Por posição",
+  "rumble": "Vibração",
+  "try": "Testar",
+  "edit": "Editar botões",
+  "setup": "Concluir a instalação",
+  "setup-hint": "O Padmap precisa do serviço do comando. A instalação abre num terminal e pede a tua palavra-passe.",
+  "denied": "Só os administradores deste computador podem alterar o comando."
+}

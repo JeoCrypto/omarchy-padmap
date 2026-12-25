@@ -1,0 +1,26 @@
+#!/bin/bash
+# Builds the Padmap window for this user and installs the controller service.
+# --remove takes both away.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+data="$HOME/.local/share"
+ours=("$HOME/.local/bin/padmap" "$HOME/.local/bin/padmap-ctl" "$data/applications/padmap.desktop"
+  "$data/icons/hicolor/scalable/apps/padmap.svg" "$data/licenses/padmap/LICENSE")
+
+if [[ ${1:-} == --remove ]]; then
+  sudo service/install --remove
+  rm -f "${ours[@]}"
+  echo "Padmap's window and service are gone. Remove the bar button with:"
+  echo "  omarchy plugin remove io.github.jeocrypto.padmap"
+  exit
+fi
+
+# Built outside this folder: the shell reloads the plugin when a file in it changes.
+build="${XDG_CACHE_HOME:-$HOME/.cache}/padmap/build"
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build "$build" --parallel
+cmake --install "$build" --prefix "$HOME/.local"
+install -Dm755 bin/padmap-ctl "$HOME/.local/bin/padmap-ctl"
+sudo service/install
+echo
+echo "Ready. Hold SYNC on the controller, or plug it in."

@@ -1,0 +1,219 @@
+#!/usr/bin/python3 -I
+"""Read and change the controller's settings from the bar, a key or a script.
+
+Usage: padmap-ctl status                    the state, as JSON
+       padmap-ctl profile NAME              use a profile
+       padmap-ctl next                      use the next profile
+       padmap-ctl faces letter|position     how A, B, X and Y are matched
+       padmap-ctl rumble 0-100              how strongly games may shake it
+       padmap-ctl buzz                      shake it briefly
+       padmap-ctl watch                     the state on every change, one JSON
+                                            object a line; takes the same
+                                            commands, a JSON array a line
+"""
+import ctypes
+import json
+import os
+import select
+import socket
+import sys
+import time
+
+FOLDER = os.environ.get("PADMAP_RUNTIME_DIR", "/run/switch2-xpad")
+FACES = {"position": {"A": "B", "B": "A", "X": "Y", "Y": "X"},
+         "letter": {"A": "A", "B": "B", "X": "X", "Y": "Y"}}
+CREATED_MOVED_OR_DELETED = 0x100 | 0x80 | 0x200
+LONGEST_LINE = 65536
+
+
+class Services:
+    """The controller service has one socket for Bluetooth and one per cable."""
+
+    def __init__(self):
+        self.open, self.denied = {}, False
+
+    def look(self):
+        """Connect to sockets that appeared."""
+        self.denied = False
+        known = {path for path, _, _ in self.open.values()}
+        try:
+            names = sorted(os.listdir(FOLDER))
+        except OSError:
+            names = []
+        for name in names:
+            path = os.path.join(FOLDER, name)
+            if not name.endswith(".sock") or path in known:
+                continue
+            link = socket.socket(socket.AF_UNIX)
+            try:
+                link.connect(path)
+            except OSError as error:
+                self.denied = self.denied or isinstance(error, PermissionError)
+                link.close()
+                continue
+            self.open[link] = path, b"", None
+
+    def read(self, link):
+        """Take what a service says; a closed socket is forgotten."""
+        path, waiting, state = self.open[link]
+        try:
+            data = link.recv(65536)
+        except OSError:
+            data = b""
+        *lines, waiting = (waiting + data).split(b"\n")
+        if not data or len(waiting) > LONGEST_LINE:
+            del self.open[link]
+            link.close()
+            return None
+        error = None
+        for line in lines:
+            message = json.loads(line)
+            if "profiles" in message:
+                state = message
+            else:  # a service from before profiles counts as not running
+                error = message.get("error")
+        self.open[link] = path, waiting, state
+        return error
+
+    def states(self):
+        return [state for _, _, state in self.open.values() if state]
+
+    def send(self, message):
+        line = json.dumps(message).encode() + b"\n"
+        for link in self.open:
+            try:
+                link.sendall(line)
+            except OSError:
+                pass  # reading it finds it closed
+
+    def status(self):
+        states = self.states()
+        here = [state for state in states if state["connected"]]
+        one = (here or states or [None])[0]
+        status = {"running": bool(one), "denied": self.denied and not one,
+                  "connected": bool(here), "wired": bool(here) and one["transport"] == "wired",
+                  "battery": None, "profile": "", "profiles": [], "faces": "", "rumble": 0}
+        if one:
+            status.update({key: one[key] for key in ("battery", "profile", "rumble")})
+            status["profiles"] = list(one["profiles"])
+            status["faces"] = next((name for name, faces in FACES.items()
+                                    if faces.items() <= one["map"].items()), "")
+        return status
+
+
+def message(command, state):
+    """The request for one command, or ValueError."""
+    verb, *rest = command
+    names = list(state["profiles"])
+    if verb == "profile" and len(rest) == 1:
+        if rest[0] not in names:
+            raise ValueError(f"no such profile; there are: {', '.join(names)}")
+        return {"profile": rest[0]}
+    if verb == "next" and not rest:
+        return {"profile": names[(names.index(state["profile"]) + 1) % len(names)]}
+    if verb == "faces" and len(rest) == 1 and rest[0] in FACES:
+        return {"map": {**state["map"], **FACES[rest[0]]}}
+    if verb == "rumble" and len(rest) == 1 and str(rest[0]).isdecimal() and int(rest[0]) <= 100:
+        return {"rumble": int(rest[0])}
+    if verb == "buzz" and not rest:
+        return {"test": "rumble"}
+    raise ValueError("not a command; run padmap-ctl without one for help")
+
+
+class Folder:
+    """Tells when sockets come and go. The folder is only there once the
+    service has run, so until then its nearest ancestor is watched."""
+
+    def __init__(self):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify")
+        self.watch()
+
+    def watch(self):
+        folder = FOLDER
+        while not os.path.isdir(folder):
+            folder = os.path.dirname(folder)
+        self.libc.inotify_add_watch(self.fd, os.fsencode(folder), CREATED_MOVED_OR_DELETED)
+
+    def read(self):
+        os.read(self.fd, 65536)
+        self.watch()
+
+
+def watch(services):
+    folder, waiting, shown = Folder(), b"", None
+    services.look()
+    while True:
+        status = services.status()
+        if status != shown:
+            print(json.dumps(status), flush=True)
+            shown = status
+        ready = select.select([0, folder.fd, *services.open], [], [])[0]
+        if 0 in ready:
+            data = os.read(0, 4096)
+            if not data:
+                return
+            *lines, waiting = (waiting + data).split(b"\n")
+            for line in lines:
+                states = services.states()
+                try:
+                    if states:
+                        services.send(message(json.loads(line), states[0]))
+                except (ValueError, TypeError) as error:
+                    print(error, file=sys.stderr, flush=True)
+        for link in [link for link in ready if link in services.open]:
+            services.read(link)
+        if folder.fd in ready:
+            folder.read()
+            services.look()
+
+
+def once(services, command):
+    services.look()
+    deadline = time.monotonic() + 2
+    while services.open and len(services.states()) < len(services.open):
+        ready = select.select(list(services.open), [], [], deadline - time.monotonic())[0]
+        if not ready:
+            break
+        for link in ready:
+            services.read(link)
+    states = services.states()
+    if command == ["status"]:
+        print(json.dumps(services.status()))
+        return 0
+    if not states:
+        raise ValueError("you may not change the controller" if services.denied
+                         else "the controller service isn't running")
+    request = message(command, states[0])
+    services.send(request)
+    if "test" in request:
+        return 0
+    # Every service answers a change with its new state, or an error.
+    for link in list(services.open):
+        if select.select([link], [], [], 2)[0]:
+            error = services.read(link)
+            if error:
+                raise ValueError(error)
+    return 0
+
+
+def main():
+    command = sys.argv[1:]
+    if not command or command[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    try:
+        if command == ["watch"]:
+            return watch(Services())
+        return once(Services(), command)
+    except ValueError as error:
+        print(f"padmap-ctl: {error}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, BrokenPipeError):
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

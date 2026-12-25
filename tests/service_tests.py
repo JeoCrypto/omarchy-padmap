@@ -68,6 +68,60 @@ class Reports(unittest.TestCase):
         self.assertEqual(held.pressed, {"Down"})
 
 
+    def test_dead_zone(self):
+        self.assertEqual(s.outside_deadzone({0: 3000, 1: 0, 3: 0, 4: 0}, 10), REST)
+        self.assertEqual(s.outside_deadzone({0: 32767, 1: 0, 3: 0, 4: 0}, 10)[0], 32767)
+        small = s.outside_deadzone({0: 4000, 1: 0, 3: 0, 4: 0}, 10)[0]
+        self.assertTrue(0 < small < 1000, small)
+        self.assertEqual(s.outside_deadzone({0: 5}, 0), {0: 5})
+
+    def test_battery(self):
+        self.assertEqual([s.battery_level(v) for v in (0, 3000, 3800, 4180, 4300, 9000)],
+                         [None, 0, 50, 100, 100, None])
+        meter, frame = s.Battery(), bytes(0x1F) + (3800).to_bytes(2, "little") + bytes(30)
+        self.assertEqual([meter.add(frame, now) for now in (100, 101, 161)], [50, None, 50])
+        self.assertIsNone(meter.add(bytes(19), 300))
+
+
+class Shaking(unittest.TestCase):
+    def test_motors_never_pass_the_limit(self):
+        for strong, weak in ((0, 0), (0xFFFF, 0xFFFF), (1 << 20, -5)):
+            data = s.motor_report(17, strong, weak)
+            self.assertEqual((len(data), data[0], data[1], data[17]), (33, 0, 0x51, 0x51))
+            sample = int.from_bytes(data[2:7], "little")
+            self.assertLessEqual(sample >> 10 & 0x3FF, s.MOTOR_LIMIT)
+            self.assertLessEqual(sample >> 30, s.MOTOR_LIMIT)
+            self.assertEqual((sample & 0x3FF, sample >> 20 & 0x3FF), (0x187, 0x112))
+
+    def test_an_effect_plays_ends_and_sends_one_last_zero(self):
+        sent = []
+
+        class link:
+            class sock:
+                send = staticmethod(sent.append)
+
+        class control:
+            settings = {"rumble": 50}
+        motors = s.Motors(link, control)
+        self.assertTrue(motors.upload(s.EFFECT.pack(s.FF_RUMBLE, 3, 0, 1000, 0, 0xFFFF, 0)))
+        self.assertFalse(motors.upload(s.EFFECT.pack(0x51, 4, 0, 1000, 0, 0, 0)))
+        motors.tick(1)
+        self.assertEqual(sent, [])
+        motors.play(3, 1)
+        for now in (2, 2.001, 2.02):
+            motors.tick(now)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(int.from_bytes(sent[0][5:10], "little") >> 30, 0x7FFF * 450 >> 16)
+        motors.playing[3] = 0  # its time is up
+        motors.tick(3)
+        motors.tick(4)
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(int.from_bytes(sent[2][5:10], "little") >> 30, 0)
+
+    def test_sizes_match_the_kernel(self):
+        self.assertEqual((s.EFFECT.size, s.EVENT.size), (48, 24))
+
+
 class Socket(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -124,12 +178,84 @@ class Socket(unittest.TestCase):
         except ConnectionResetError:
             pass  # closed with our bytes unread, which is a hang-up too
 
+    def test_profiles(self):
+        client, lines = self.open()
+        lines.readline()
+        forza = {**s.DEFAULT_MAP, "GL": "A"}
+        client.sendall(json.dumps({"profiles": {"Default": {}, "Forza": forza},
+                                   "profile": "Forza"}).encode() + b"\n")
+        self.assertEqual(json.loads(lines.readline())["map"]["GL"], "A")
+        client.sendall(b'{"map": {"GR": "B"}}\n{"profile": "Default"}\n')
+        state = json.loads(lines.readline())
+        self.assertEqual((state["map"]["GR"], state["profiles"]["Default"]["GR"]), ("B", ""))
+        self.assertEqual(json.loads(lines.readline())["map"], s.DEFAULT_MAP)
+        for bad in ({"profile": "None"}, {"profile": 3}, {"profiles": {}}, {"profiles": {" ": {}}},
+                    {"profiles": {"a\nb": {}}, "profile": "a\nb"}, {"profiles": {"Other": {}}},
+                    {"rumble": 101}, {"deadzone": True}, {"deadzone": -1}, {"test": "other"}):
+            client.sendall(json.dumps(bad).encode() + b"\n")
+            self.assertIn("error", json.loads(lines.readline()), bad)
+
+    def test_settings_from_before_profiles_are_kept(self):
+        with open(self.control.file, "w") as file:
+            json.dump({"map": {"A": "A", "B": "B"}, "original": True}, file)
+        again = s.Control("wired", "event9")
+        self.addCleanup(again.close)
+        self.assertEqual((again.map["A"], again.original, again.settings["rumble"]), ("A", True, 100))
+
+    def test_original_mode_keeps_the_map(self):
+        client, lines = self.open()
+        self.assertIs(json.loads(lines.readline())["original"], False)
+        client.sendall(b'{"map": {"GL": "RT"}}\n{"original": true}\n{"original": 1}\n')
+        lines.readline()
+        state = json.loads(lines.readline())
+        self.assertEqual((state["original"], state["map"]["GL"]), (True, "RT"))
+        self.assertIn("error", json.loads(lines.readline()))
+        self.finish()
+        again = s.Control("wired", "event9")
+        self.addCleanup(again.close)
+        self.assertEqual((again.original, again.map["GL"]), (True, "RT"))
+
+    def test_original_mode_lets_go_of_the_controller(self):
+        calls = []
+
+        class FakeControl:
+            original, also, settings = False, {}, s.DEFAULT_SETTINGS
+
+            def publish(*state):
+                calls.append("told windows it left")
+
+        def ioctl(fd, request, value=None):
+            calls.append("no pad" if request == s.UI_DEV_DESTROY else ("grab", value))
+
+        class awake:
+            terminate = staticmethod(lambda: calls.append("may sleep"))
+            wait = staticmethod(lambda: None)
+
+        def create_pad():
+            calls.append("pad")
+            return os.open(os.devnull, os.O_RDONLY)
+
+        saved = s.create_pad, s.fcntl.ioctl, s.stay_awake
+        s.create_pad, s.fcntl.ioctl = create_pad, ioctl
+        s.stay_awake = lambda: awake
+        try:
+            pad = s.WiredPad(3, FakeControl)
+            FakeControl.original = True
+            FakeControl.on_change()
+            FakeControl.on_change()
+            FakeControl.original = False
+            FakeControl.on_change()
+            os.close(pad.pad.fd)
+        finally:
+            s.create_pad, s.fcntl.ioctl, s.stay_awake = saved
+        self.assertEqual(calls, [("grab", 1), "pad", "no pad", "may sleep", ("grab", 0), ("grab", 1), "pad"])
+
     def test_socket_is_closed_to_others(self):
         self.assertEqual(stat.S_IMODE(os.stat(self.control.path).st_mode), 0o660)
 
     def test_a_broken_saved_map_is_ignored(self):
         with open(self.control.file, "w") as file:
-            file.write('{"B": "nope"}')
+            file.write('{"map": {"B": "nope"}}')
         again = s.Control("wired", "event9")
         self.addCleanup(again.close)
         self.assertEqual(again.map, s.DEFAULT_MAP)

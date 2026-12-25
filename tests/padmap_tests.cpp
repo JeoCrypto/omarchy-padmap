@@ -175,11 +175,23 @@ public:
         m_map["B"] = "A";
         m_map["X"] = "Y";
         m_map["Y"] = "X";
+        m_profiles["Default"] = m_map;
         QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
             m_client = m_server.nextPendingConnection();
             QObject::connect(m_client, &QLocalSocket::readyRead, &m_server, [this] {
                 while (m_client->canReadLine()) {
-                    m_map = QJsonDocument::fromJson(m_client->readLine()).object().value("map").toObject();
+                    const QJsonObject message = QJsonDocument::fromJson(m_client->readLine()).object();
+                    if (message.contains("test")) {
+                        ++tests;
+                        continue;
+                    }
+                    m_profiles = message.value("profiles").toObject(m_profiles);
+                    m_profile = message.value("profile").toString(m_profile);
+                    m_map = message.value("map").toObject(m_profiles.value(m_profile).toObject());
+                    m_profiles[m_profile] = m_map;
+                    m_rumble = message.value("rumble").toInt(m_rumble);
+                    m_deadzone = message.value("deadzone").toInt(m_deadzone);
+                    m_original = message.value("original").toBool(m_original);
                     tell();
                 }
             });
@@ -193,6 +205,7 @@ public:
         m_pressed = pressed;
         tell();
     }
+    int tests = 0;
     void send(const QByteArray &line) {
         m_client->write(line);
         m_client->flush();
@@ -203,16 +216,26 @@ private:
         send(QJsonDocument(QJsonObject{{"transport", "wireless"},
                                        {"connected", m_connected},
                                        {"pressed", QJsonArray::fromStringList(m_pressed)},
-                                       {"map", m_map}})
+                                       {"map", m_map},
+                                       {"profiles", m_profiles},
+                                       {"profile", m_profile},
+                                       {"rumble", m_rumble},
+                                       {"deadzone", m_deadzone},
+                                       {"battery", m_connected ? QJsonValue(65) : QJsonValue()},
+                                       {"original", m_original}})
                  .toJson(QJsonDocument::Compact)
              + '\n');
     }
 
     QLocalServer m_server;
     QLocalSocket *m_client = nullptr;
-    QJsonObject m_map;
+    QJsonObject m_map, m_profiles;
+    QString m_profile = "Default";
+    int m_rumble = 100;
+    int m_deadzone = 0;
     QStringList m_pressed;
     bool m_connected = false;
+    bool m_original = false;
 };
 
 } // namespace
@@ -256,6 +279,41 @@ private slots:
         backend.assign("GL", "RB");
         backend.undo();
         QVERIFY(!backend.canUndo());
+    }
+
+    void backendKeepsProfiles() {
+        QTemporaryDir dir;
+        FakeService service(dir.path() + "/wireless.sock");
+        Backend backend(dir.path());
+        QTRY_VERIFY(backend.running());
+        QCOMPARE(backend.battery(), -1);
+        for (const QString &bad : {QString(), QString("  "), QString("Default"), QString("a\nb"), QString(25, 'x')})
+            QVERIFY2(!backend.canName(bad), qPrintable(bad));
+        backend.addProfile(" Forza ");
+        QTRY_COMPARE(backend.profile(), QString("Forza"));
+        backend.assign("GL", "RB");
+        QTRY_COMPARE(backend.map().value("GL").toString(), QString("RB"));
+        backend.setProfile("Default");
+        QTRY_COMPARE(backend.map().value("GL").toString(), QString());
+        // Undo never reaches into another profile.
+        QVERIFY(!backend.canUndo());
+        backend.setProfile("Forza");
+        QTRY_COMPARE(backend.map().value("GL").toString(), QString("RB"));
+        backend.renameProfile("Racing");
+        QTRY_COMPARE(backend.profiles(), QStringList({"Default", "Racing"}));
+        QCOMPARE(backend.map().value("GL").toString(), QString("RB"));
+        backend.removeProfile();
+        QTRY_COMPARE(backend.profiles(), QStringList("Default"));
+        backend.removeProfile(); // the last one stays
+        backend.setRumble(50);
+        backend.setDeadzone(8);
+        QTRY_COMPARE(backend.deadzone(), 8);
+        QCOMPARE(backend.rumble(), 50);
+        QCOMPARE(backend.profiles(), QStringList("Default"));
+        service.set(true, {});
+        QTRY_COMPARE(backend.battery(), 65);
+        backend.testRumble();
+        QTRY_COMPARE(service.tests, 1);
     }
 
     void backendReportsPressesAndProblems() {
@@ -534,10 +592,46 @@ private slots:
         QTest::keyClick(window, Qt::Key_Down);
         QCOMPARE(name->property("text").toString(), QString("Right stick click"));
 
+        // The original controller is one click away, and says what it costs.
+        QVERIFY(!item(root, "originalNote")->isVisible());
+        click("original");
+        QTRY_VERIFY(item(root, "originalNote")->isVisible());
+        QCOMPARE(backend.map().value("B").toString(), QString("A"));
+        QTest::keyClick(window, Qt::Key_U);
+        QTRY_VERIFY(!backend.original());
+
         // The caption reads on the accent: black on the fallback yellow.
         auto *button = item(root, "position");
         QCOMPARE(button->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
+
+        // Letters typed into a profile's name are not shortcuts.
+        auto *naming = window->findChild<QObject *>("naming");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(naming->property("opened").toBool());
+        for (const char letter : QByteArray("Up L1"))
+            QTest::keyClick(window, letter);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.profile(), QString("Up L1"));
+        QTRY_VERIFY(!naming->property("visible").toBool());
+        QCOMPARE(backend.map().value("B").toString(), QString("A"));
+        QTest::keyClick(window, Qt::Key_1);
+        QTRY_COMPARE(backend.profile(), QString("Default"));
+        QTest::keyClick(window, Qt::Key_2);
+        QTRY_COMPARE(backend.profile(), QString("Up L1"));
+
+        // Removing one asks first, and Escape keeps it.
+        auto *removing = window->findChild<QObject *>("removing");
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(removing->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!removing->property("visible").toBool());
+        QCOMPARE(backend.profiles().size(), 2);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(removing->property("opened").toBool());
+        QMetaObject::invokeMethod(removing->findChild<QObject *>("confirmRemove"), "clicked");
+        QTRY_COMPARE(backend.profiles(), QStringList("Default"));
+        QTRY_VERIFY(!removing->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');

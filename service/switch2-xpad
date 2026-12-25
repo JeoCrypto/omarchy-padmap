@@ -9,32 +9,49 @@ Usage: switch2-xpad eventN     wired, through the kernel's USB driver
 Wireless never sends pairing commands, so the controller stays paired to its
 console. Protocol: github.com/ndeadly/switch2_controller_research
 
-Which Xbox button each button sends is in $STATE_DIRECTORY/map.json, and can be
-changed live through a socket in $RUNTIME_DIRECTORY, one JSON object per line:
-the service sends its state on every change, and takes {"map": {...}}.
+Settings are in $STATE_DIRECTORY/settings.json:
+  profiles  named maps, each saying which Xbox button every button sends
+  profile   the one in use; "map" reads or replaces its map
+  deadzone  how much stick travel to ignore around the centre, in percent
+  rumble    how strongly games may shake the controller, in percent
+  original  leave a controller on USB to games as it is
+They change live through a socket in $RUNTIME_DIRECTORY, one JSON object per
+line: the service sends its state on every change, and takes any of these, or
+{"test": "rumble"} for a short shake.
 """
 import errno
 import fcntl
 import json
+import math
 import os
 import select
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import time
 
 EVENT = struct.Struct("llHHi")
-EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+EV_SYN, EV_KEY, EV_ABS, EV_FF, EV_UINPUT = 0, 1, 3, 0x15, 0x101
 SYN_REPORT, SYN_DROPPED = 0, 3
 ABS_Z, ABS_RZ = 2, 5
 
 EVIOCGRAB = 0x40044590
 EVIOCGKEY = 0x80604518
 EVIOCGABS = 0x80184540
+EVIOCSFF, EVIOCRMFF = 0x40304580, 0x40044581
 UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
 UI_DEV_SETUP, UI_ABS_SETUP = 0x405C5503, 0x401C5504
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045567
+UI_SET_FFBIT = 0x4004556B
+UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
+UI_BEGIN_FF_UPLOAD, UI_END_FF_UPLOAD = 0xC06855C8, 0x406855C9
+UI_BEGIN_FF_ERASE, UI_END_FF_ERASE = 0xC00C55CA, 0x400C55CB
+FF_RUMBLE, FF_EFFECTS = 0x50, 16
+# struct ff_effect: type, id, direction, trigger, replay length and delay, then
+# the two motors.
+EFFECT = struct.Struct("HhH4xHH2xHH28x")
 
 # The controller's buttons, as the kernel's USB driver reports them.
 WIRED = {
@@ -86,6 +103,49 @@ def checked_map(data):
     return {**DEFAULT_MAP, **data}
 
 
+DEFAULT_SETTINGS = {"profiles": {"Default": DEFAULT_MAP}, "profile": "Default",
+                    "deadzone": 0, "rumble": 100, "original": False}
+MOST_PROFILES, LONGEST_NAME = 12, 24
+
+
+def checked_settings(message, current):
+    """Return current with the message's changes, or raise ValueError."""
+    if not isinstance(message, dict) or not message.keys() & {"map", *DEFAULT_SETTINGS}:
+        raise ValueError("expected a setting")
+    new = {key: message.get(key, current[key]) for key in DEFAULT_SETTINGS}
+    if not isinstance(new["original"], bool):
+        raise ValueError("original is not true or false")
+    for key, most in (("deadzone", 30), ("rumble", 100)):
+        if type(new[key]) is not int or not 0 <= new[key] <= most:
+            raise ValueError(f"{key} is not a number from 0 to {most}")
+    profiles = new["profiles"]
+    if not isinstance(profiles, dict) or not 1 <= len(profiles) <= MOST_PROFILES:
+        raise ValueError(f"expected 1 to {MOST_PROFILES} profiles")
+    for name in profiles:
+        if not name.isprintable() or name != name.strip() or not 1 <= len(name) <= LONGEST_NAME:
+            raise ValueError(f"not a profile name: {name!r:.40}")
+    if not isinstance(new["profile"], str) or new["profile"] not in profiles:
+        raise ValueError("no such profile")
+    new["profiles"] = {name: checked_map(data) for name, data in sorted(profiles.items())}
+    if "map" in message:
+        new["profiles"][new["profile"]] = checked_map(message["map"])
+    return new
+
+
+def outside_deadzone(sticks, percent):
+    """Ignore travel near the centre, and stretch the rest to the full range."""
+    if not percent:
+        return sticks
+    edge, out = 32767 * percent / 100, dict(sticks)
+    for x, y in ((0, 1), (3, 4)):
+        if x in sticks and y in sticks:
+            travel = math.hypot(sticks[x], sticks[y])
+            scale = 0 if travel <= edge else (travel - edge) / (32767 - edge) * 32767 / travel
+            for axis in (x, y):
+                out[axis] = max(-32767, min(32767, round(sticks[axis] * scale)))
+    return out
+
+
 def pad_state(pressed, mapping, sticks):
     """What the Xbox pad shows: {(type, code): value}.
 
@@ -106,9 +166,10 @@ def pad_state(pressed, mapping, sticks):
 
 
 def create_pad():
-    fd = os.open("/dev/uinput", os.O_WRONLY)
-    for kind in (EV_KEY, EV_ABS):
+    fd = os.open("/dev/uinput", os.O_RDWR | os.O_NONBLOCK)
+    for kind in (EV_KEY, EV_ABS, EV_FF):
         fcntl.ioctl(fd, UI_SET_EVBIT, kind)
+    fcntl.ioctl(fd, UI_SET_FFBIT, FF_RUMBLE)
     for kind, code, _ in TARGETS.values():
         if kind == EV_KEY:
             fcntl.ioctl(fd, UI_SET_KEYBIT, code)
@@ -117,7 +178,7 @@ def create_pad():
         fcntl.ioctl(fd, UI_ABS_SETUP,
                     struct.pack("H2x6i", code, 0, low, high, fuzz, flat, 0))
     fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack(
-        "4H80sI", 3, 0x045E, 0x028E, 0x0114, b"Microsoft X-Box 360 pad", 0))
+        "4H80sI", 3, 0x045E, 0x028E, 0x0114, b"Microsoft X-Box 360 pad", FF_EFFECTS))
     fcntl.ioctl(fd, UI_DEV_CREATE)
     return fd
 
@@ -129,22 +190,24 @@ def emit(fd, events):
 
 
 class Control:
-    """The map, and the socket a mapping window reads and changes it through."""
+    """The settings, and the socket a window reads and changes them through."""
 
-    MOST_CLIENTS, LONGEST_LINE = 8, 8192
+    MOST_CLIENTS, LONGEST_LINE = 8, 16384
 
     def __init__(self, transport, name):
         self.transport = transport
-        self.connected, self.pressed = False, frozenset()
-        self.file = os.path.join(os.environ["STATE_DIRECTORY"], "map.json")
-        self.map = dict(DEFAULT_MAP)
+        self.connected, self.pressed, self.battery = False, frozenset(), None
+        self.file = os.path.join(os.environ["STATE_DIRECTORY"], "settings.json")
+        self.settings = DEFAULT_SETTINGS
+        self.on_change = self.on_test = lambda: None
+        self.also = {}  # {file descriptor: what to call when it is readable}
         try:
             with open(self.file, encoding="utf-8") as saved:
-                self.map = checked_map(json.load(saved))
+                self.settings = checked_settings(json.load(saved), DEFAULT_SETTINGS)
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as error:
-            log("ignoring the saved map:", error)
+            log("ignoring the saved settings:", error)
         self.clients = {}
         self.path = os.path.join(os.environ["RUNTIME_DIRECTORY"], name + ".sock")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -182,36 +245,54 @@ class Control:
         except OSError:
             self.drop(client)
 
+    @property
+    def map(self):
+        return self.settings["profiles"][self.settings["profile"]]
+
+    @property
+    def original(self):
+        return self.settings["original"]
+
     def state(self):
         return {"transport": self.transport, "connected": self.connected,
-                "pressed": sorted(self.pressed), "map": self.map}
+                "pressed": sorted(self.pressed), "battery": self.battery,
+                "map": self.map, **self.settings}
 
     def publish(self, connected, pressed=frozenset()):
         if (connected, pressed) != (self.connected, self.pressed):
             self.connected, self.pressed = connected, pressed
+            if not connected:
+                self.battery = None
+            self.tell_all()
+
+    def show_battery(self, battery):
+        if battery != self.battery:
+            self.battery = battery
             self.tell_all()
 
     def tell_all(self):
         for client in list(self.clients):
             self.send(client, self.state())
 
-    def save(self, mapping):
+    def save(self, settings):
         early = f"{self.file}.{os.getpid()}"
         with open(early, "w", encoding="utf-8") as file:
-            json.dump(mapping, file, indent=2)
+            json.dump(settings, file, indent=2)
         os.replace(early, self.file)
 
     def request(self, client, line):
         try:
             message = json.loads(line)
-            if not isinstance(message, dict) or "map" not in message:
-                raise ValueError("expected a map")
-            mapping = checked_map(message["map"])
-            self.save(mapping)
+            if message == {"test": "rumble"}:
+                self.on_test()
+                return
+            settings = checked_settings(message, self.settings)
+            self.save(settings)
         except (OSError, ValueError, RecursionError) as error:
             self.send(client, {"error": str(error)})
             return
-        self.map = mapping
+        self.settings = settings
+        self.on_change()
         self.tell_all()
 
     def read(self, client):
@@ -235,7 +316,7 @@ class Control:
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             left = None if deadline is None else max(0, deadline - time.monotonic())
-            ready = select.select([source, self.server, *self.clients], [], [], left)[0]
+            ready = select.select([source, self.server, *self.clients, *self.also], [], [], left)[0]
             for item in ready:
                 if item is self.server:
                     try:
@@ -250,19 +331,101 @@ class Control:
                     self.send(client, self.state())
                 elif item in self.clients:
                     self.read(item)
+                elif item in self.also:
+                    self.also[item]()
             if source in ready:
                 return True
             if deadline is not None and time.monotonic() >= deadline:
                 return False
 
 
+def stay_awake():
+    """Keep a closed lid from suspending the computer.
+
+    On battery, a TV that drops its HDMI link for a moment leaves a closed
+    laptop with no screen, and logind suspends it in the middle of a game.
+    Once this ends, logind acts on a lid that is still closed.
+    """
+    try:
+        return subprocess.Popen(
+            ["/usr/bin/systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
+             "--who=Padmap", "--why=A controller is connected",
+             "/usr/bin/sleep", "infinity"], stdin=subprocess.DEVNULL)
+    except OSError as error:
+        log("a closed lid may suspend the computer:", error)
+        return None
+
+
+class Rumble:
+    """The effects games play on the Xbox pad, and how hard each motor runs."""
+
+    def __init__(self):
+        self.effects, self.playing = {}, {}
+
+    def upload(self, effect):
+        kind, number, _, length, _, strong, weak = EFFECT.unpack(effect)
+        if kind != FF_RUMBLE:
+            return False
+        self.effects[number] = length / 1000, strong, weak
+        return True
+
+    def erase(self, number):
+        self.effects.pop(number, None)
+        self.playing.pop(number, None)
+
+    def play(self, number, times):
+        if times > 0 and number in self.effects:
+            length = self.effects[number][0]  # 0 plays until it is stopped
+            self.playing[number] = time.monotonic() + length * times if length else math.inf
+        else:
+            self.playing.pop(number, None)
+
+    def test(self):
+        self.effects[-1] = 0.4, 0xC000, 0x8000
+        self.play(-1, 1)
+
+    def levels(self):
+        """(strong, weak) right now, each 0 to 65535."""
+        now = time.monotonic()
+        self.playing = {n: end for n, end in self.playing.items() if end > now}
+        active = [self.effects[n] for n in self.playing]
+        return (min(0xFFFF, sum(e[1] for e in active)),
+                min(0xFFFF, sum(e[2] for e in active)))
+
+
 class Pad:
     """The virtual Xbox pad, sent only what changed."""
 
-    def __init__(self, control):
-        self.control, self.sent, self.fd = control, {}, create_pad()
+    def __init__(self, control, rumble):
+        self.control, self.rumble = control, rumble
+        self.sent, self.fd = {}, create_pad()
+        self.awake = stay_awake()
+        control.also[self.fd] = self.read
+        control.on_test = rumble.test
+
+    def read(self):
+        """Take the rumble a game sends. The game waits for each answer."""
+        try:
+            data = os.read(self.fd, EVENT.size * 16)
+        except BlockingIOError:
+            return
+        for _, _, kind, code, value in EVENT.iter_unpack(data):
+            if kind == EV_FF:
+                self.rumble.play(code, value)
+            elif kind == EV_UINPUT and code == UI_FF_UPLOAD:
+                request = bytearray(struct.pack("I100x", value & 0xFFFFFFFF))
+                fcntl.ioctl(self.fd, UI_BEGIN_FF_UPLOAD, request)
+                taken = self.rumble.upload(bytes(request[8:56]))
+                struct.pack_into("i", request, 4, 0 if taken else -errno.EINVAL)
+                fcntl.ioctl(self.fd, UI_END_FF_UPLOAD, request)
+            elif kind == EV_UINPUT and code == UI_FF_ERASE:
+                request = bytearray(struct.pack("I8x", value & 0xFFFFFFFF))
+                fcntl.ioctl(self.fd, UI_BEGIN_FF_ERASE, request)
+                self.rumble.erase(struct.unpack_from("I", request, 8)[0])
+                fcntl.ioctl(self.fd, UI_END_FF_ERASE, request)
 
     def show(self, pressed, sticks):
+        sticks = outside_deadzone(sticks, self.control.settings["deadzone"])
         state = pad_state(pressed, self.control.map, sticks)
         emit(self.fd, [(*key, value) for key, value in state.items()
                        if self.sent.get(key) != value])
@@ -270,9 +433,13 @@ class Pad:
         self.control.publish(True, frozenset(pressed))
 
     def close(self):
+        self.control.also.pop(self.fd, None)
+        self.control.on_test = lambda: None
         fcntl.ioctl(self.fd, UI_DEV_DESTROY)
         os.close(self.fd)
-        self.control.publish(False)
+        if self.awake:
+            self.awake.terminate()
+            self.awake.wait()
 
 
 # --- Wired ------------------------------------------------------------------
@@ -307,6 +474,79 @@ class WiredState:
             self.apply(EV_ABS, code, struct.unpack("6i", raw)[0])
 
 
+class WiredRumble(Rumble):
+    """Plays effects through the kernel's driver, which times and caps them."""
+
+    def __init__(self, source, control):
+        super().__init__()
+        self.source, self.control, self.numbers = source, control, {}
+
+    def play(self, number, times):
+        super().play(number, times)
+        try:
+            if number not in self.playing:
+                if number in self.numbers:
+                    self.send(self.numbers[number], 0)
+                return
+            length, strong, weak = self.effects[number]
+            share = self.control.settings["rumble"] / 100
+            effect = bytearray(EFFECT.pack(
+                FF_RUMBLE, self.numbers.get(number, -1), 0, round(length * 1000), 0,
+                int(strong * share), int(weak * share)))
+            fcntl.ioctl(self.source, EVIOCSFF, effect)
+            self.numbers[number] = EFFECT.unpack(effect)[1]
+            self.send(self.numbers[number], times)
+        except OSError as error:
+            log("no rumble:", error)
+
+    def upload(self, effect):
+        taken = super().upload(effect)
+        number = EFFECT.unpack(effect)[1]
+        if taken and number in self.playing:
+            self.play(number, 1)  # changed while it plays
+        return taken
+
+    def erase(self, number):
+        super().erase(number)
+        if number in self.numbers:
+            try:
+                fcntl.ioctl(self.source, EVIOCRMFF, self.numbers.pop(number))
+            except OSError as error:
+                log("no rumble:", error)
+
+    def send(self, number, times):
+        os.write(self.source, EVENT.pack(0, 0, EV_FF, number, times))
+
+
+class WiredPad:
+    """The Xbox pad for a controller on USB, or none in original mode."""
+
+    def __init__(self, source, control):
+        self.source, self.control, self.pad = source, control, None
+        self.switch()
+        control.on_change = self.switch
+
+    def switch(self):
+        if self.control.original and self.pad:
+            self.pad.close()
+            self.pad = None
+            fcntl.ioctl(self.source, EVIOCGRAB, 0)
+        elif not self.control.original and not self.pad:
+            # Exclusive, so games don't also see the unmapped original.
+            fcntl.ioctl(self.source, EVIOCGRAB, 1)
+            self.pad = Pad(self.control, WiredRumble(self.source, self.control))
+
+    def show(self, pressed, sticks):
+        if self.pad:
+            self.pad.show(pressed, sticks)
+        else:
+            self.control.publish(True, frozenset(pressed))
+
+    def close(self):
+        if self.pad:
+            self.pad.close()
+
+
 def forward(source, pad, control):
     held, dropped = WiredState(), False
     held.read_all(source)
@@ -328,11 +568,9 @@ def forward(source, pad, control):
 def wired(name):
     source = pad = control = None
     try:
-        source = os.open("/dev/input/" + name, os.O_RDONLY)
-        # Exclusive, so games don't also see the unmapped original.
-        fcntl.ioctl(source, EVIOCGRAB, 1)
+        source = os.open("/dev/input/" + name, os.O_RDWR)
         control = Control("wired", name)
-        pad = Pad(control)
+        pad = WiredPad(source, control)
         forward(source, pad, control)
     except OSError as error:
         if error.errno != errno.ENODEV:  # ENODEV is simply an unplug
@@ -357,6 +595,10 @@ POWERED_AND_LE = 1 << 0 | 1 << 9
 REPORT, REPORT_CCCD = 0x000A, 0x000B
 COMMAND, ANSWER, ANSWER_CCCD = 0x0014, 0x001A, 0x001B
 IDLE_SECONDS = 15 * 60
+MOTORS, MOTOR_SECONDS = 0x0012, 0.012
+# The motors can be driven hard enough to harm the controller. This limit, out
+# of 1023, and the two frequencies are the ones the Linux USB driver uses.
+MOTOR_LIMIT, HIGH_FREQUENCY, LOW_FREQUENCY = 450, 0x187, 0x112
 
 # (byte, bit) in the report's four button bytes.
 WIRELESS = {
@@ -404,6 +646,69 @@ def read_report(report, left, right):
     x, y = left.apply(report[10:])
     rx, ry = right.apply(report[13:])
     return pressed, {0: x, 1: y, 3: rx, 4: ry}
+
+
+def motor_report(count, strong, weak):
+    """One rumble report: both motors, three samples each, never over the limit."""
+    low, high = (max(0, min(0xFFFF, level)) * MOTOR_LIMIT >> 16 for level in (strong, weak))
+    sample = (HIGH_FREQUENCY | high << 10 | LOW_FREQUENCY << 20 | low << 30).to_bytes(5, "little")
+    return b"\0" + (bytes([0x50 | count & 0xF]) + sample * 3) * 2
+
+
+class Motors(Rumble):
+    """Plays effects over Bluetooth, where each report shakes only briefly."""
+
+    def __init__(self, link, control):
+        super().__init__()
+        self.link, self.control = link, control
+        self.count, self.last, self.shaking = 0, 0, False
+
+    def tick(self, now):
+        if now - self.last < MOTOR_SECONDS or not (self.playing or self.shaking):
+            return
+        share = self.control.settings["rumble"] / 100
+        strong, weak = (int(level * share) for level in self.levels())
+        self.shaking = bool(strong or weak)  # once more after the end, at zero
+        self.link.sock.send(struct.pack("<BH", 0x52, MOTORS)
+                            + motor_report(self.count, strong, weak))
+        self.count, self.last = self.count + 1, now
+
+
+# Resting voltage of a lithium cell, in mV, and how full it is.
+CELL = ((3300, 0), (3500, 5), (3600, 10), (3700, 25), (3800, 50), (3900, 65),
+        (4000, 80), (4100, 92), (4180, 100))
+
+
+def battery_level(millivolts):
+    """About how full, in steps of 5 percent; None for a reading that isn't one."""
+    if not 2800 <= millivolts <= 4500:
+        return None
+    if millivolts <= CELL[0][0]:
+        return 0
+    for (low, less), (high, more) in zip(CELL, CELL[1:]):
+        if millivolts <= high:
+            return 5 * round((less + (more - less) * (millivolts - low) / (high - low)) / 5)
+    return 100
+
+
+class Battery:
+    """The level, averaged over a minute so a busy motor doesn't make it jump."""
+
+    def __init__(self):
+        self.total = self.count = 0
+        self.next = 0
+
+    def add(self, report, now):
+        """Return a level when there is a new one, else None."""
+        if len(report) < 0x21:
+            return None
+        self.total += struct.unpack_from("<H", report, 0x1F)[0]
+        self.count += 1
+        if now < self.next:
+            return None
+        average, self.total, self.count = self.total // self.count, 0, 0
+        self.next = now + 60
+        return battery_level(average)
 
 
 class Listener:
@@ -550,7 +855,8 @@ def play(link, control):
     link.notify(REPORT_CCCD)
     log("link interval:", link.speed_up() or "unchanged", "ms")
 
-    pad = Pad(control)
+    motors, battery = Motors(link, control), Battery()
+    pad = Pad(control, motors)
     head = struct.pack("<BH", 0x1B, REPORT)
     resting, gaps = None, {}
     start = last = active = time.monotonic()
@@ -569,6 +875,10 @@ def play(link, control):
             last = now
             pressed, sticks = read_report(packet[3:], left, right)
             pad.show(pressed, sticks)
+            motors.tick(now)
+            level = battery.add(packet[3:], now)
+            if level is not None:
+                control.show_battery(level)
             if (resting is None or pressed != resting[0] or any(
                     abs(sticks[axis] - resting[1][axis]) > 2000 for axis in sticks)):
                 resting, active = (pressed, sticks), now
@@ -579,6 +889,7 @@ def play(link, control):
         reason = str(error)
     finally:
         pad.close()
+        control.publish(False)
         total, seconds = sum(gaps.values()), max(last - start, 0.001)
         seen = p99 = 0
         for p99 in sorted(gaps):
