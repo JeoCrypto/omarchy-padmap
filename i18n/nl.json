@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Verbonden via bluetooth",
+  "cable": "Verbonden met een kabel",
+  "waiting": "Houd SYNC op de controller ingedrukt, of sluit hem aan",
+  "battery": "Batterij ongeveer %1%",
+  "profile": "Profiel",
+  "faces": "A, B, X en Y",
+  "letter": "Op letter",
+  "position": "Op positie",
+  "rumble": "Trillen",
+  "try": "Testen",
+  "edit": "Knoppen bewerken",
+  "setup": "Installatie voltooien",
+  "setup-hint": "Padmap heeft zijn controllerservice nodig. De installatie opent in een terminal en vraagt om je wachtwoord.",
+  "denied": "Alleen beheerders van deze computer kunnen de controller wijzigen."
+}

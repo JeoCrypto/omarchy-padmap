@@ -8,7 +8,7 @@ ApplicationWindow {
     id: win
     width: 1080
     height: 760
-    minimumWidth: 860
+    minimumWidth: 600
     minimumHeight: 720
     visible: true
     title: "Padmap"
@@ -26,30 +26,38 @@ ApplicationWindow {
 
     property string selected: "B"
 
-    // Where each button sits on a 600 by 400 drawing, in the order the arrow
-    // keys visit them. Round ones have w equal to h.
+    // Side by side when there is room; tiled to half a screen, the controls go
+    // under the controller so it keeps the full width.
+    readonly property bool wide: width >= 960
+
+    // Xbox's own colors for its four face buttons, in the theme's shades.
+    readonly property var faceColors: ({ A: theme.colors.green || "#3a9b35", B: theme.colors.red || "#d13b32",
+                                         X: theme.colors.blue || "#2f6fd0", Y: theme.colors.yellow || "#e0a800" })
+
+    // Where each button sits on a 600 by 410 drawing, in the order the arrow
+    // keys visit them.
     readonly property var buttons: [
-        { id: "ZL", label: "ZL", x: 80, y: 0, w: 96, h: 40 },
-        { id: "L", label: "L", x: 80, y: 46, w: 96, h: 40 },
-        { id: "Minus", label: "−", x: 196, y: 104, w: 44, h: 44 },
-        { id: "LStick", label: "L", x: 92, y: 130, w: 76, h: 76 },
-        { id: "Up", label: "↑", x: 196, y: 206, w: 44, h: 44 },
-        { id: "Left", label: "←", x: 150, y: 252, w: 44, h: 44 },
-        { id: "Right", label: "→", x: 242, y: 252, w: 44, h: 44 },
-        { id: "Down", label: "↓", x: 196, y: 298, w: 44, h: 44 },
-        { id: "GL", label: "GL", x: 40, y: 300, w: 54, h: 44 },
-        { id: "Capture", label: "■", x: 250, y: 150, w: 44, h: 44 },
-        { id: "Home", label: "⌂", x: 306, y: 150, w: 44, h: 44 },
-        { id: "C", label: "C", x: 306, y: 202, w: 44, h: 44 },
-        { id: "Plus", label: "+", x: 360, y: 104, w: 44, h: 44 },
-        { id: "ZR", label: "ZR", x: 424, y: 0, w: 96, h: 40 },
-        { id: "R", label: "R", x: 424, y: 46, w: 96, h: 40 },
-        { id: "X", label: "X", x: 446, y: 98, w: 48, h: 48 },
-        { id: "Y", label: "Y", x: 398, y: 146, w: 48, h: 48 },
-        { id: "A", label: "A", x: 494, y: 146, w: 48, h: 48 },
-        { id: "B", label: "B", x: 446, y: 194, w: 48, h: 48 },
-        { id: "RStick", label: "R", x: 352, y: 256, w: 76, h: 76 },
-        { id: "GR", label: "GR", x: 506, y: 300, w: 54, h: 44 }
+        { id: "ZL", label: "ZL", kind: "trigger", x: 88, y: 2, w: 100, h: 42 },
+        { id: "L", label: "L", kind: "shoulder", x: 66, y: 48, w: 134, h: 44 },
+        { id: "Minus", label: "−", kind: "round", x: 200, y: 108, w: 44, h: 44 },
+        { id: "LStick", label: "L", kind: "stick", x: 88, y: 124, w: 84, h: 84 },
+        { id: "Up", label: "↑", kind: "arm", x: 190, y: 204, w: 44, h: 44 },
+        { id: "Left", label: "←", kind: "arm", x: 146, y: 248, w: 44, h: 44 },
+        { id: "Right", label: "→", kind: "arm", x: 234, y: 248, w: 44, h: 44 },
+        { id: "Down", label: "↓", kind: "arm", x: 190, y: 292, w: 44, h: 44 },
+        { id: "GL", label: "GL", kind: "back", x: 42, y: 308, w: 56, h: 44 },
+        { id: "Capture", label: "■", kind: "round", x: 252, y: 152, w: 44, h: 44 },
+        { id: "Home", label: "⌂", kind: "round", x: 304, y: 152, w: 44, h: 44 },
+        { id: "C", label: "C", kind: "round", x: 304, y: 204, w: 44, h: 44 },
+        { id: "Plus", label: "+", kind: "round", x: 356, y: 108, w: 44, h: 44 },
+        { id: "ZR", label: "ZR", kind: "trigger", x: 412, y: 2, w: 100, h: 42 },
+        { id: "R", label: "R", kind: "shoulder", x: 400, y: 48, w: 134, h: 44 },
+        { id: "X", label: "X", kind: "round", x: 446, y: 100, w: 48, h: 48 },
+        { id: "Y", label: "Y", kind: "round", x: 398, y: 148, w: 48, h: 48 },
+        { id: "A", label: "A", kind: "round", x: 494, y: 148, w: 48, h: 48 },
+        { id: "B", label: "B", kind: "round", x: 446, y: 196, w: 48, h: 48 },
+        { id: "RStick", label: "R", kind: "stick", x: 348, y: 254, w: 84, h: 84 },
+        { id: "GR", label: "GR", kind: "back", x: 502, y: 308, w: 56, h: 44 }
     ]
     readonly property var targets: ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
                                     "View", "Menu", "Up", "Down", "Left", "Right", "Xbox", ""]
@@ -72,6 +80,9 @@ ApplicationWindow {
     }
     function targetName(id) {
         return id === "" ? qsTr("Nothing") : arrows[id] || id
+    }
+    function percent(value) {
+        return qsTr("%1%").arg(value.toLocaleString(Qt.locale(), "f", 0))
     }
     function step(list, current, by) {
         return list[(list.indexOf(current) + by + list.length) % list.length]
@@ -126,12 +137,22 @@ ApplicationWindow {
     component Choice: Button {
         id: choice
         property bool chosen: false
-        highlighted: chosen
-        flat: !chosen
+        // A choice of its own rather than one of several.
+        property bool outlined: false
+        flat: true
         focusPolicy: Qt.NoFocus
-        leftPadding: 4
-        rightPadding: 4
-        Material.roundedScale: theme.radius
+        implicitHeight: 36
+        topInset: 0
+        bottomInset: 0
+        leftPadding: 8
+        rightPadding: 8
+        background: Rectangle {
+            radius: theme.radius
+            color: choice.chosen ? theme.accent
+                : Qt.alpha(theme.foreground, choice.down ? 0.16 : choice.hovered ? 0.1 : choice.outlined ? 0 : 0.05)
+            border.width: choice.outlined && !choice.chosen ? 1 : 0
+            border.color: Qt.alpha(theme.foreground, 0.25)
+        }
         contentItem: Label {
             text: choice.text
             font: choice.font
@@ -141,6 +162,21 @@ ApplicationWindow {
             elide: Text.ElideRight
         }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
+    }
+
+    component Heading: Label {
+        Layout.fillWidth: true
+        font.weight: Font.DemiBold
+        elide: Text.ElideRight
+    }
+
+    // Material draws a dot for every step, so the steps are taken here.
+    component Level: Slider {
+        property int step: 1
+        readonly property int stepped: Math.round(value / step) * step
+        Layout.fillWidth: true
+        implicitHeight: 32
+        focusPolicy: Qt.NoFocus
     }
 
     Item {
@@ -183,307 +219,358 @@ ApplicationWindow {
             }
         }
 
-        RowLayout {
+        ColumnLayout {
             objectName: "mapper"
             visible: backend.running
             anchors.fill: parent
-            spacing: 0
+            anchors.margins: 20
+            spacing: 14
 
-            Item {
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 10
+                    implicitHeight: 10
+                    radius: 5
+                    color: backend.connected ? theme.colors.green || theme.accent : theme.colors.muted || theme.foreground
+                }
+                Label {
+                    objectName: "status"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: !backend.connected ? qsTr("Hold SYNC on the controller, or plug it in")
+                        : backend.wired ? qsTr("Connected with a cable") : qsTr("Connected over Bluetooth")
+                }
+                Label {
+                    objectName: "battery"
+                    visible: backend.battery >= 0
+                    text: qsTr("Battery about %1%").arg(backend.battery.toLocaleString(Qt.locale(), "f", 0))
+                    color: backend.battery <= 10 ? theme.colors.red || theme.foreground : win.quiet
+                }
+                Choice {
+                    objectName: "helpButton"
+                    outlined: true
+                    implicitWidth: 36
+                    text: "?"
+                    onClicked: help.open()
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: backend.profiles
+                    delegate: Choice {
+                        required property string modelData
+                        objectName: "profile-" + modelData
+                        leftPadding: 16
+                        rightPadding: 16
+                        text: modelData
+                        chosen: backend.profile === modelData
+                        onClicked: backend.profile = modelData
+                    }
+                }
+                Choice {
+                    objectName: "newProfile"
+                    visible: backend.profiles.length < 12
+                    outlined: true
+                    leftPadding: 16
+                    rightPadding: 16
+                    text: qsTr("New profile")
+                    onClicked: win.nameProfile(false)
+                }
+                Choice {
+                    objectName: "renameProfile"
+                    outlined: true
+                    leftPadding: 16
+                    rightPadding: 16
+                    text: qsTr("Rename")
+                    onClicked: win.nameProfile(true)
+                }
+                Choice {
+                    objectName: "removeProfile"
+                    visible: backend.profiles.length > 1
+                    outlined: true
+                    leftPadding: 16
+                    rightPadding: 16
+                    text: qsTr("Remove")
+                    onClicked: removing.open()
+                }
+            }
+
+            GridLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                columns: win.wide ? 2 : 1
+                columnSpacing: 20
+                rowSpacing: 14
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 24
-                    spacing: 16
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-                        Rectangle {
-                            implicitWidth: 10
-                            implicitHeight: 10
-                            radius: 5
-                            color: backend.connected ? theme.colors.green || theme.accent : theme.colors.muted || theme.foreground
-                        }
-                        Label {
-                            objectName: "status"
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: !backend.connected ? qsTr("Hold SYNC on the controller, or plug it in")
-                                : backend.wired ? qsTr("Connected with a cable") : qsTr("Connected over Bluetooth")
-                        }
-                        Label {
-                            objectName: "battery"
-                            visible: backend.battery >= 0
-                            text: qsTr("Battery about %1%").arg(backend.battery.toLocaleString(Qt.locale(), "f", 0))
-                            color: backend.battery <= 10 ? theme.colors.red || theme.foreground : win.quiet
-                        }
-                    }
-
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Repeater {
-                            model: backend.profiles
-                            delegate: Choice {
-                                required property string modelData
-                                objectName: "profile-" + modelData
-                                leftPadding: 14
-                                rightPadding: 14
-                                text: modelData
-                                chosen: backend.profile === modelData
-                                onClicked: backend.profile = modelData
-                            }
-                        }
-                        Choice {
-                            objectName: "newProfile"
-                            visible: backend.profiles.length < 12
-                            leftPadding: 14
-                            rightPadding: 14
-                            text: qsTr("New profile")
-                            onClicked: win.nameProfile(false)
-                        }
-                        Choice {
-                            objectName: "renameProfile"
-                            leftPadding: 14
-                            rightPadding: 14
-                            text: qsTr("Rename")
-                            onClicked: win.nameProfile(true)
-                        }
-                        Choice {
-                            objectName: "removeProfile"
-                            visible: backend.profiles.length > 1
-                            leftPadding: 14
-                            rightPadding: 14
-                            text: qsTr("Remove")
-                            onClicked: removing.open()
-                        }
-                    }
-
-                    // The drawing keeps left on the left in every language.
-                    Item {
-                        id: stage
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        LayoutMirroring.enabled: false
-                        LayoutMirroring.childrenInherit: true
-
-                        Item {
-                            anchors.centerIn: parent
-                            width: 600
-                            height: 400
-                            scale: Math.min(stage.width / width, stage.height / height)
-
-                            Shape {
-                                anchors.fill: parent
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    fillColor: theme.colors.darker_background || theme.background
-                                    strokeColor: theme.colors.muted || theme.foreground
-                                    strokeWidth: 1.5
-                                    startX: 120; startY: 92
-                                    PathLine { x: 480; y: 92 }
-                                    PathCubic { control1X: 560; control1Y: 92; control2X: 572; control2Y: 190; x: 588; y: 290 }
-                                    PathCubic { control1X: 600; control1Y: 380; control2X: 530; control2Y: 420; x: 478; y: 352 }
-                                    PathLine { x: 122; y: 352 }
-                                    PathCubic { control1X: 70; control1Y: 420; control2X: 0; control2Y: 380; x: 12; y: 290 }
-                                    PathCubic { control1X: 28; control1Y: 190; control2X: 40; control2Y: 92; x: 120; y: 92 }
-                                }
-                            }
-
-                            Repeater {
-                                model: win.buttons
-                                delegate: PadButton {
-                                    required property var modelData
-                                    x: modelData.x
-                                    y: modelData.y
-                                    width: modelData.w
-                                    height: modelData.h
-                                    // Real buttons are round; the d-pad and the shoulder and back ones aren't.
-                                    radius: width === height && !win.arrows[modelData.id] ? width / 2 : Math.min(8, theme.radius)
-                                    source: modelData.id
-                                    label: modelData.label
-                                    sends: win.arrows[backend.map[modelData.id]] || backend.map[modelData.id] || ""
-                                    selected: win.selected === modelData.id
-                                    held: backend.pressed.indexOf(modelData.id) >= 0
-                                    onPicked: win.selected = modelData.id
-                                }
-                            }
-                        }
-                    }
+                // The drawing keeps left on the left in every language.
+                Item {
+                    id: stage
+                    objectName: "stage"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 200
+                    LayoutMirroring.enabled: false
+                    LayoutMirroring.childrenInherit: true
 
                     Label {
-                        Layout.fillWidth: true
+                        id: legend
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         color: win.quiet
                         text: qsTr("Large: your controller. Small: what the game gets.")
                     }
+                    Item {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: (legend.y - 8 - height) / 2
+                        width: 600
+                        height: 410
+                        scale: Math.min(stage.width / width, (legend.y - 8) / height)
 
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 3
-                        columnSpacing: 12
-                        rowSpacing: 0
-
-                        Label { text: qsTr("Rumble"); color: win.quiet }
-                        Slider {
-                            objectName: "rumble"
-                            Layout.fillWidth: true
-                            focusPolicy: Qt.NoFocus
-                            to: 100
-                            stepSize: 10
-                            snapMode: Slider.SnapAlways
-                            value: backend.rumble
-                            onMoved: backend.rumble = value
+                        Shape {
+                            anchors.fill: parent
+                            preferredRendererType: Shape.CurveRenderer
+                            ShapePath {
+                                fillColor: theme.colors.darker_background || theme.background
+                                strokeColor: theme.colors.muted || theme.foreground
+                                strokeWidth: 1.5
+                                startX: 130; startY: 88
+                                PathLine { x: 470; y: 88 }
+                                PathCubic { control1X: 524; control1Y: 88; control2X: 554; control2Y: 110; x: 568; y: 160 }
+                                PathCubic { control1X: 584; control1Y: 214; control2X: 598; control2Y: 290; x: 597; y: 342 }
+                                PathCubic { control1X: 596; control1Y: 410; control2X: 532; control2Y: 424; x: 500; y: 378 }
+                                PathCubic { control1X: 480; control1Y: 352; control2X: 462; control2Y: 348; x: 430; y: 348 }
+                                PathLine { x: 170; y: 348 }
+                                PathCubic { control1X: 138; control1Y: 348; control2X: 120; control2Y: 352; x: 100; y: 378 }
+                                PathCubic { control1X: 68; control1Y: 424; control2X: 4; control2Y: 410; x: 3; y: 342 }
+                                PathCubic { control1X: 2; control1Y: 290; control2X: 16; control2Y: 214; x: 32; y: 160 }
+                                PathCubic { control1X: 46; control1Y: 110; control2X: 76; control2Y: 88; x: 130; y: 88 }
+                            }
+                            // The d-pad is one piece; its arms are the buttons.
+                            ShapePath {
+                                fillColor: theme.background
+                                strokeColor: theme.colors.muted || theme.foreground
+                                strokeWidth: 1
+                                joinStyle: ShapePath.RoundJoin
+                                PathPolyline {
+                                    path: [Qt.point(190, 204), Qt.point(234, 204), Qt.point(234, 248), Qt.point(278, 248),
+                                           Qt.point(278, 292), Qt.point(234, 292), Qt.point(234, 336), Qt.point(190, 336),
+                                           Qt.point(190, 292), Qt.point(146, 292), Qt.point(146, 248), Qt.point(190, 248),
+                                           Qt.point(190, 204)]
+                                }
+                            }
                         }
-                        Choice {
-                            objectName: "tryRumble"
-                            Layout.preferredWidth: 90
-                            enabled: backend.connected
-                            opacity: enabled ? 1 : 0.5
-                            text: qsTr("Try it")
-                            onClicked: backend.testRumble()
-                        }
 
-                        Label { text: qsTr("Stick dead zone"); color: win.quiet }
-                        Slider {
-                            objectName: "deadzone"
-                            Layout.fillWidth: true
-                            focusPolicy: Qt.NoFocus
-                            to: 30
-                            stepSize: 1
-                            snapMode: Slider.SnapAlways
-                            value: backend.deadzone
-                            onMoved: backend.deadzone = value
-                        }
-                        Label {
-                            Layout.preferredWidth: 90
-                            horizontalAlignment: Text.AlignHCenter
-                            text: qsTr("%1%").arg(backend.deadzone.toLocaleString(Qt.locale(), "f", 0))
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.preferredWidth: 320
-                Layout.fillHeight: true
-                color: theme.colors.lighter_background || theme.background
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 24
-                    spacing: 12
-
-                    Label {
-                        objectName: "selectedName"
-                        Layout.fillWidth: true
-                        text: win.sourceName(win.selected)
-                        font.pixelSize: 24
-                        wrapMode: Text.Wrap
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("sends this Xbox button:")
-                        color: win.quiet
-                        wrapMode: Text.Wrap
-                    }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 4
-                        uniformCellWidths: true
-                        columnSpacing: 4
-                        rowSpacing: 0
                         Repeater {
-                            model: win.targets
-                            delegate: Choice {
-                                required property string modelData
-                                objectName: "target-" + modelData
-                                Layout.fillWidth: true
-                                Layout.columnSpan: modelData === "" ? 3 : 1
-                                text: win.targetName(modelData)
-                                chosen: backend.map[win.selected] === modelData
-                                onClicked: backend.assign(win.selected, modelData)
+                            model: win.buttons
+                            delegate: PadButton {
+                                required property var modelData
+                                readonly property string target: backend.map[modelData.id] || ""
+                                // The body covers the shoulders' lower edge.
+                                z: modelData.kind === "shoulder" ? -1 : 0
+                                x: modelData.x
+                                y: modelData.y
+                                width: modelData.w
+                                height: modelData.h
+                                kind: modelData.kind
+                                source: modelData.id
+                                label: modelData.label
+                                sends: win.arrows[target] || target
+                                tint: win.faceColors[target] || "transparent"
+                                selected: win.selected === modelData.id
+                                held: backend.pressed.indexOf(modelData.id) >= 0
+                                onPicked: win.selected = modelData.id
                             }
                         }
                     }
-                    Label {
-                        objectName: "problem"
-                        visible: backend.failed
-                        Layout.fillWidth: true
-                        text: qsTr("The change couldn't be saved.")
-                        color: theme.colors.red || theme.foreground
-                        wrapMode: Text.Wrap
-                    }
+                }
 
-                    Item { Layout.fillHeight: true }
+                Rectangle {
+                    Layout.fillWidth: !win.wide
+                    Layout.preferredWidth: 340
+                    Layout.fillHeight: win.wide
+                    Layout.preferredHeight: controls.implicitHeight + 32
+                    color: theme.colors.lighter_background || theme.background
+                    radius: theme.radius
 
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("A, B, X and Y")
-                        color: win.quiet
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Choice {
-                            objectName: "position"
+                    ColumnLayout {
+                        id: controls
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        spacing: 10
+
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("By position")
-                            chosen: backend.preset === "position"
-                            onClicked: backend.applyPreset("position")
+                            spacing: 8
+                            Label {
+                                objectName: "selectedName"
+                                text: win.sourceName(win.selected)
+                                font.pixelSize: 20
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignBaseline
+                                text: qsTr("sends this Xbox button:")
+                                color: win.quiet
+                                elide: Text.ElideRight
+                            }
                         }
-                        Choice {
-                            objectName: "letter"
+                        GridLayout {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("By letter")
-                            chosen: backend.preset === "letter"
-                            onClicked: backend.applyPreset("letter")
+                            columns: win.wide ? 4 : 9
+                            uniformCellWidths: true
+                            columnSpacing: 6
+                            rowSpacing: 6
+                            Repeater {
+                                model: win.targets
+                                delegate: Choice {
+                                    id: targetChoice
+                                    required property string modelData
+                                    readonly property color tint: win.faceColors[modelData] || "transparent"
+                                    objectName: "target-" + modelData
+                                    Layout.fillWidth: true
+                                    Layout.columnSpan: modelData === "" && win.wide ? 3 : 1
+                                    leftPadding: 2
+                                    rightPadding: 2
+                                    text: win.targetName(modelData)
+                                    chosen: backend.map[win.selected] === modelData
+                                    onClicked: backend.assign(win.selected, modelData)
+                                    Rectangle {
+                                        visible: targetChoice.tint.a > 0
+                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                                        height: 3
+                                        radius: Math.min(1.5, theme.radius)
+                                        color: targetChoice.tint
+                                    }
+                                }
+                            }
                         }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("With a cable, games see")
-                        color: win.quiet
-                        wrapMode: Text.Wrap
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Choice {
-                            objectName: "xbox"
+                        Label {
+                            objectName: "problem"
+                            visible: backend.failed
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("Xbox pad")
-                            chosen: !backend.original
-                            onClicked: backend.original = false
+                            text: qsTr("The change couldn't be saved.")
+                            color: theme.colors.red || theme.foreground
+                            wrapMode: Text.Wrap
                         }
-                        Choice {
-                            objectName: "original"
+
+                        Item { Layout.fillHeight: true; Layout.minimumHeight: 4 }
+
+                        GridLayout {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("Original")
-                            chosen: backend.original
-                            onClicked: backend.original = true
+                            columns: win.wide ? 1 : 2
+                            uniformCellWidths: true
+                            columnSpacing: 24
+                            rowSpacing: 12
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Heading { text: qsTr("A, B, X and Y") }
+                                RowLayout {
+                                    spacing: 6
+                                    Choice {
+                                        objectName: "letter"
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: qsTr("By letter")
+                                        chosen: backend.preset === "letter"
+                                        onClicked: backend.applyPreset("letter")
+                                    }
+                                    Choice {
+                                        objectName: "position"
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: qsTr("By position")
+                                        chosen: backend.preset === "position"
+                                        onClicked: backend.applyPreset("position")
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Heading { text: qsTr("With a cable, games see") }
+                                RowLayout {
+                                    spacing: 6
+                                    Choice {
+                                        objectName: "xbox"
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: qsTr("Xbox pad")
+                                        chosen: !backend.original
+                                        onClicked: backend.original = false
+                                    }
+                                    Choice {
+                                        objectName: "original"
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: qsTr("Original")
+                                        chosen: backend.original
+                                        onClicked: backend.original = true
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                RowLayout {
+                                    Heading { text: qsTr("Rumble") }
+                                    Label { text: win.percent(rumble.pressed ? rumble.stepped : backend.rumble); color: win.quiet }
+                                }
+                                RowLayout {
+                                    spacing: 6
+                                    Level {
+                                        id: rumble
+                                        objectName: "rumble"
+                                        to: 100
+                                        step: 10
+                                        value: backend.rumble
+                                        onMoved: backend.rumble = stepped
+                                    }
+                                    Choice {
+                                        objectName: "tryRumble"
+                                        implicitHeight: 32
+                                        leftPadding: 14
+                                        rightPadding: 14
+                                        enabled: backend.connected
+                                        opacity: enabled ? 1 : 0.5
+                                        outlined: true
+                                        text: qsTr("Try it")
+                                        onClicked: backend.testRumble()
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                RowLayout {
+                                    Heading { text: qsTr("Stick dead zone") }
+                                    Label { text: win.percent(deadzone.pressed ? deadzone.stepped : backend.deadzone); color: win.quiet }
+                                }
+                                Level {
+                                    id: deadzone
+                                    objectName: "deadzone"
+                                    to: 30
+                                    value: backend.deadzone
+                                    onMoved: backend.deadzone = stepped
+                                }
+                            }
                         }
-                    }
-                    Label {
-                        objectName: "originalNote"
-                        visible: backend.original
-                        Layout.fillWidth: true
-                        text: qsTr("With a cable your map is off, and Xbox Cloud Gaming may not work. Bluetooth is always an Xbox pad.")
-                        wrapMode: Text.Wrap
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Press ? for shortcuts")
-                        color: win.quiet
-                        wrapMode: Text.Wrap
+                        Label {
+                            objectName: "originalNote"
+                            visible: backend.original
+                            Layout.fillWidth: true
+                            text: qsTr("With a cable your map is off, and Xbox Cloud Gaming may not work. Bluetooth is always an Xbox pad.")
+                            color: win.quiet
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
             }

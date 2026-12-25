@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Ansluten via Bluetooth",
+  "cable": "Ansluten med kabel",
+  "waiting": "Håll ned SYNC på handkontrollen, eller anslut den med kabel",
+  "battery": "Batteri omkring %1 %",
+  "profile": "Profil",
+  "faces": "A, B, X och Y",
+  "letter": "Efter bokstav",
+  "position": "Efter placering",
+  "rumble": "Vibration",
+  "try": "Testa",
+  "edit": "Redigera knappar",
+  "setup": "Slutför installationen",
+  "setup-hint": "Padmap behöver sin kontrolltjänst. Installationen öppnas i en terminal och frågar efter ditt lösenord.",
+  "denied": "Bara datorns administratörer kan ändra handkontrollen."
+}

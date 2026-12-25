@@ -93,5 +93,22 @@ class Ctl(unittest.TestCase):
             self.assertEqual(ctl.wait(5), 0)
 
 
+
+class Languages(unittest.TestCase):
+    def test_the_panel_speaks_every_language_the_window_does(self):
+        def catalog(name):
+            with open(os.path.join(HERE, "../i18n", name), encoding="utf-8") as file:
+                return json.load(file)
+        names = sorted(os.listdir(os.path.join(HERE, "../i18n")))
+        self.assertEqual(names, sorted(os.listdir(os.path.join(HERE, "../src/i18n"))))
+        english = catalog("en.json")
+        for name in names:
+            strings = catalog(name)
+            self.assertEqual(strings.keys(), english.keys(), name)
+            for key, text in strings.items():
+                self.assertTrue(text.strip(), (name, key))
+                self.assertEqual("%1" in text, "%1" in english[key], (name, key))
+
+
 if __name__ == "__main__":
     unittest.main()

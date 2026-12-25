@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Conectado por Bluetooth",
+  "cable": "Conectado por cable",
+  "waiting": "Mantén pulsado SYNC en el mando o conéctalo por cable",
+  "battery": "Batería al %1 % aprox.",
+  "profile": "Perfil",
+  "faces": "A, B, X e Y",
+  "letter": "Por letra",
+  "position": "Por posición",
+  "rumble": "Vibración",
+  "try": "Probar",
+  "edit": "Editar botones",
+  "setup": "Terminar la configuración",
+  "setup-hint": "Padmap necesita su servicio del mando. La configuración se abre en una terminal y pide tu contraseña.",
+  "denied": "Solo los administradores de este equipo pueden cambiar el mando."
+}

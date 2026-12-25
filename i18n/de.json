@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Über Bluetooth verbunden",
+  "cable": "Per Kabel verbunden",
+  "waiting": "SYNC am Controller gedrückt halten oder Kabel anschließen",
+  "battery": "Akku etwa %1 %",
+  "profile": "Profil",
+  "faces": "A, B, X und Y",
+  "letter": "Nach Buchstabe",
+  "position": "Nach Position",
+  "rumble": "Vibration",
+  "try": "Testen",
+  "edit": "Tasten bearbeiten",
+  "setup": "Einrichtung abschließen",
+  "setup-hint": "Padmap braucht seinen Controller-Dienst. Die Einrichtung öffnet sich in einem Terminal und fragt nach deinem Passwort.",
+  "denied": "Nur Administratoren dieses Computers können den Controller ändern."
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Yhdistetty Bluetoothilla",
+  "cable": "Yhdistetty kaapelilla",
+  "waiting": "Pidä ohjaimen SYNC-painiketta pohjassa tai kytke kaapeli",
+  "battery": "Akku noin %1 %",
+  "profile": "Profiili",
+  "faces": "A, B, X ja Y",
+  "letter": "Kirjaimen mukaan",
+  "position": "Sijainnin mukaan",
+  "rumble": "Tärinä",
+  "try": "Kokeile",
+  "edit": "Muokkaa painikkeita",
+  "setup": "Viimeistele asennus",
+  "setup-hint": "Padmap tarvitsee ohjainpalvelunsa. Asennus avautuu päätteeseen ja kysyy salasanaasi.",
+  "denied": "Vain tämän tietokoneen ylläpitäjät voivat muuttaa ohjainta."
+}

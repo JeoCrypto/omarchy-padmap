@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/padmap.png" alt="The Padmap window: the controller with what every button sends, profiles, rumble and dead zone" width="100%">
+  <img src="docs/padmap.png" alt="The Padmap window: the controller with what every button sends, profiles, rumble and dead zone" width="640">
 </p>
 
 Chrome doesn't know this controller's buttons, and Linux only drives it over a cable. Padmap reads it, wirelessly too, and shows games an Xbox 360 pad.
@@ -84,6 +84,8 @@ SYNC is needed each time. The controller is never paired with the computer, so i
   <img src="docs/panel.png" alt="The bar panel: connection, battery, profiles, button matching and rumble" width="304">
 </p>
 
+In the window, a button that sends Xbox's A, B, X or Y shows it in green, red, blue or yellow, in your theme's shades.
+
 The back buttons GL and GR, Capture and C do nothing until you give them an Xbox button. **Stick dead zone** ignores a stick that drifts.
 
 ## Keys
@@ -110,6 +112,12 @@ o.bind("SUPER + F9", "Next controller profile", "omarchy-shell io.github.jeocryp
 ```
 
 `padmap-ctl` does the same from scripts, such as `padmap-ctl profile Forza`. Run it alone for the list. To keep the battery level out of the bar, add `"showBattery": false` to the widget in `~/.config/omarchy/shell.json`.
+
+## Languages
+
+Padmap follows the language picked in Omarchy under Setup > Region > Language, without a restart: Arabic, Brazilian Portuguese, Chinese (Simplified), Czech, Danish, Dutch, English, Finnish, French, German, Italian, Japanese, Korean, Norwegian, Polish, Portuguese, Russian, Spanish, Swedish, Turkish and Ukrainian. Others show English.
+
+Most were translated by an AI and not yet read by a native speaker. Corrections are welcome in [`src/i18n`](src/i18n) for the window and [`i18n`](i18n) for the bar.
 
 ## Limits
 

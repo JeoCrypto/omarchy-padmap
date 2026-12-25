@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Conectado por Bluetooth",
+  "cable": "Conectado por cabo",
+  "waiting": "Segure SYNC no controle ou conecte-o por cabo",
+  "battery": "Bateria em cerca de %1%",
+  "profile": "Perfil",
+  "faces": "A, B, X e Y",
+  "letter": "Por letra",
+  "position": "Por posição",
+  "rumble": "Vibração",
+  "try": "Testar",
+  "edit": "Editar botões",
+  "setup": "Concluir a configuração",
+  "setup-hint": "O Padmap precisa do serviço do controle. A configuração abre em um terminal e pede sua senha.",
+  "denied": "Só os administradores deste computador podem alterar o controle."
+}

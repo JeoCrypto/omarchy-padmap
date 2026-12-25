@@ -483,15 +483,18 @@ private slots:
     }
 
     void catalogsMatchTheEnglishOne() {
-        // A catalog may lack a string (it shows in English meanwhile), but what
-        // it has translates something in en.json, with the same placeholders,
-        // and a counted string has every form its language uses.
+        // Every catalog translates all of en.json and nothing else, with the same
+        // placeholders, and a counted string has every form its language uses.
         const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
         const QJsonObject english = readCatalog(folder + "/en.json");
         QStringList problems;
         for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
             const QString code = file.completeBaseName();
             const QJsonObject catalog = readCatalog(file.filePath());
+            if (!QFile::exists(":/i18n/" + file.fileName()))
+                problems << code + ": not in resources.qrc";
+            if (catalog.size() != english.size())
+                problems << code + ": not every string is translated";
             if (catalog.isEmpty())
                 problems << code + ": not a JSON object, or empty";
             // Some languages reach a form only at a million ("many" in French).

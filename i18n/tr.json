@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Bluetooth ile bağlı",
+  "cable": "Kabloyla bağlı",
+  "waiting": "Oyun kolunda SYNC'i basılı tutun veya kabloyla bağlayın",
+  "battery": "Pil yaklaşık %%1",
+  "profile": "Profil",
+  "faces": "A, B, X ve Y",
+  "letter": "Harfe göre",
+  "position": "Konuma göre",
+  "rumble": "Titreşim",
+  "try": "Dene",
+  "edit": "Düğmeleri düzenle",
+  "setup": "Kurulumu tamamla",
+  "setup-hint": "Padmap'in oyun kolu hizmetine ihtiyacı var. Kurulum bir terminalde açılır ve parolanızı ister.",
+  "denied": "Oyun kolunu yalnızca bu bilgisayarın yöneticileri değiştirebilir."
+}

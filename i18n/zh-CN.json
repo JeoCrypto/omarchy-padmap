@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "已通过蓝牙连接",
+  "cable": "已通过线缆连接",
+  "waiting": "按住手柄上的 SYNC,或用线缆连接",
+  "battery": "电量约 %1%",
+  "profile": "配置",
+  "faces": "A、B、X 和 Y",
+  "letter": "按字母",
+  "position": "按位置",
+  "rumble": "振动",
+  "try": "试一试",
+  "edit": "编辑按键",
+  "setup": "完成设置",
+  "setup-hint": "Padmap 需要它的手柄服务。设置会在终端中打开,并要求输入密码。",
+  "denied": "只有此电脑的管理员可以更改手柄。"
+}

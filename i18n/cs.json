@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Připojeno přes Bluetooth",
+  "cable": "Připojeno kabelem",
+  "waiting": "Podržte na ovladači SYNC, nebo ho připojte kabelem",
+  "battery": "Baterie asi %1 %",
+  "profile": "Profil",
+  "faces": "A, B, X a Y",
+  "letter": "Podle písmen",
+  "position": "Podle polohy",
+  "rumble": "Vibrace",
+  "try": "Vyzkoušet",
+  "edit": "Upravit tlačítka",
+  "setup": "Dokončit nastavení",
+  "setup-hint": "Padmap potřebuje svou službu ovladače. Nastavení se otevře v terminálu a požádá o heslo.",
+  "denied": "Ovladač mohou měnit jen správci tohoto počítače."
+}

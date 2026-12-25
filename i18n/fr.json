@@ -1,0 +1,17 @@
+{
+  "title": "Padmap",
+  "bluetooth": "Connectée en Bluetooth",
+  "cable": "Connectée par câble",
+  "waiting": "Maintenez SYNC sur la manette, ou branchez-la",
+  "battery": "Batterie à environ %1 %",
+  "profile": "Profil",
+  "faces": "A, B, X et Y",
+  "letter": "Par lettre",
+  "position": "Par position",
+  "rumble": "Vibration",
+  "try": "Essayer",
+  "edit": "Modifier les boutons",
+  "setup": "Terminer l'installation",
+  "setup-hint": "Padmap a besoin de son service de manette. L'installation s'ouvre dans un terminal et demande votre mot de passe.",
+  "denied": "Seuls les administrateurs de cet ordinateur peuvent modifier la manette."
+}
