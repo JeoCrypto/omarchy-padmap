@@ -725,6 +725,9 @@ ApplicationWindow {
                     { keys: "F2", action: qsTr("Rename the profile") },
                     { keys: "Delete", action: qsTr("Remove the profile") },
                     { keys: "T", action: qsTr("Try the rumble") },
+                    { keys: "C + ↑", action: qsTr("Hold C on the controller: Xbox to the front, full screen") },
+                    { keys: "C + ↓", action: qsTr("Hold C on the controller: leave full screen") },
+                    { keys: "C + ← →", action: qsTr("Hold C on the controller: Xbox to the other screen") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

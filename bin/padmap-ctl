@@ -7,15 +7,24 @@ Usage: padmap-ctl status                    the state, as JSON
        padmap-ctl faces letter|position     how A, B, X and Y are matched
        padmap-ctl rumble 0-100              how strongly games may shake it
        padmap-ctl buzz                      shake it briefly
+       padmap-ctl game front                bring Xbox to the front, full screen
+       padmap-ctl game window               leave full screen
+       padmap-ctl game next|previous        move Xbox to another screen
        padmap-ctl watch                     the state on every change, one JSON
                                             object a line; takes the same
                                             commands, a JSON array a line
+
+While watch runs, C with the d-pad does the same as game: up for front, down for
+window, right and left for next and previous. Not when C sends an Xbox button.
 """
 import ctypes
+import fcntl
 import json
 import os
+import re
 import select
 import socket
+import subprocess
 import sys
 import time
 
@@ -24,6 +33,9 @@ FACES = {"position": {"A": "B", "B": "A", "X": "Y", "Y": "X"},
          "letter": {"A": "A", "B": "B", "X": "X", "Y": "Y"}}
 CREATED_MOVED_OR_DELETED = 0x100 | 0x80 | 0x200
 LONGEST_LINE = 65536
+SHORTCUTS = {"Up": "front", "Down": "window", "Right": "next", "Left": "previous"}
+# Xbox Cloud Gaming as a web app, in any browser of Chrome's family.
+GAME = re.compile(r"[a-z-]+-(www|play)\.xbox\.com__")
 
 
 class Services:
@@ -31,6 +43,7 @@ class Services:
 
     def __init__(self):
         self.open, self.denied = {}, False
+        self.shortcuts = []  # pressed since last taken
 
     def look(self):
         """Connect to sockets that appeared."""
@@ -69,6 +82,7 @@ class Services:
         for line in lines:
             message = json.loads(line)
             if "profiles" in message:
+                self.shortcuts += shortcuts(state, message)
                 state = message
             else:  # a service from before profiles counts as not running
                 error = message.get("error")
@@ -99,6 +113,75 @@ class Services:
             status["faces"] = next((name for name, faces in FACES.items()
                                     if faces.items() <= one["map"].items()), "")
         return status
+
+
+def shortcuts(before, now):
+    """What was asked for by pressing a direction while holding C."""
+    held = now["pressed"]
+    if not before or "C" not in held or now["map"].get("C"):
+        return []
+    return [action for button, action in SHORTCUTS.items()
+            if button in held and button not in before["pressed"]]
+
+
+def hyprctl(*arguments):
+    try:
+        done = subprocess.run(["hyprctl", *arguments], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"Hyprland didn't answer: {error}") from None
+    if done.returncode or (arguments[0] == "dispatch" and done.stdout.strip() != "ok"):
+        raise ValueError(f"Hyprland: {(done.stdout + done.stderr).strip()}")
+    return done.stdout
+
+
+def game(action):
+    """Bring the Xbox window forward, or change its size or screen."""
+    # The one used last, when there are several.
+    windows = sorted((w for w in json.loads(hyprctl("clients", "-j")) if GAME.match(w["class"])),
+                     key=lambda w: w["focusHistoryID"])
+    if not windows:
+        raise ValueError("Xbox Cloud Gaming isn't open")
+    window = windows[0]
+    where = f'window = "address:{window["address"]}"'
+
+    def full_screen(on):
+        # Both what Hyprland does and what the page is told, so they agree.
+        if (window["fullscreen"], window["fullscreenClient"]) != (on, on):
+            hyprctl("dispatch", f"hl.dsp.window.fullscreen_state({{ internal = {on}, client = {on}, "
+                                f'action = "set", {where} }})')
+            window.update(fullscreen=on, fullscreenClient=on)
+
+    if action in ("next", "previous"):
+        screens = sorted(json.loads(hyprctl("monitors", "-j")), key=lambda m: m["id"])
+        here = next((i for i, m in enumerate(screens) if m["id"] == window["monitor"]), 0)
+        there = screens[(here + (1 if action == "next" else -1)) % len(screens)]
+        if there["id"] != window["monitor"]:
+            was = window["fullscreen"]
+            full_screen(0)  # or it would keep the size of the screen it left
+            hyprctl("dispatch", f'hl.dsp.window.move({{ monitor = "{there["name"]}", {where} }})')
+            full_screen(was)
+    elif action == "window":
+        full_screen(0)
+    hyprctl("dispatch", f"hl.dsp.focus({{ {where} }})")
+    if action == "front":
+        full_screen(2)
+
+
+class Turn:
+    """Every screen's bar runs a watch; only the first acts on shortcuts, and
+    another takes over once it ends."""
+
+    def __init__(self):
+        folder = os.environ.get("XDG_RUNTIME_DIR")
+        self.file = open(os.path.join(folder, "padmap-shortcuts.lock"), "w") if folder else None
+
+    def mine(self):
+        try:
+            if self.file:
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
 
 
 def message(command, state):
@@ -143,7 +226,8 @@ class Folder:
 
 
 def watch(services):
-    folder, waiting, shown = Folder(), b"", None
+    folder, turn, waiting, shown = Folder(), Turn(), b"", None
+    turn.mine()
     services.look()
     while True:
         status = services.status()
@@ -165,6 +249,13 @@ def watch(services):
                     print(error, file=sys.stderr, flush=True)
         for link in [link for link in ready if link in services.open]:
             services.read(link)
+        asked, services.shortcuts = services.shortcuts, []
+        for action in asked:
+            try:
+                if turn.mine():
+                    game(action)
+            except (ValueError, KeyError) as error:
+                print(error, file=sys.stderr, flush=True)
         if folder.fd in ready:
             folder.read()
             services.look()
@@ -207,6 +298,8 @@ def main():
     try:
         if command == ["watch"]:
             return watch(Services())
+        if len(command) == 2 and command[0] == "game" and command[1] in SHORTCUTS.values():
+            return game(command[1])
         return once(Services(), command)
     except ValueError as error:
         print(f"padmap-ctl: {error}", file=sys.stderr)

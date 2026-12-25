@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.jeocrypto.padmap",
   "name": "Padmap",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "JeoCrypto",
   "description": "Play with a Switch 2 Pro Controller: battery, a profile per game, button matching and rumble from the bar.",
   "kinds": ["bar-widget"],

@@ -146,6 +146,28 @@ def outside_deadzone(sticks, percent):
     return out
 
 
+class Shortcuts:
+    """Keeps the d-pad from the game while C is held, unless C sends something.
+
+    The user's own session watches for C with a direction and moves the game's
+    window. A direction held before C still counts for the game, and one pressed
+    with C stays hidden until it is let go.
+    """
+
+    DIRECTIONS = frozenset({"Up", "Down", "Left", "Right"})
+
+    def __init__(self):
+        self.passed, self.hidden = frozenset(), frozenset()
+
+    def for_game(self, pressed, mapping):
+        pressed = frozenset(pressed)
+        if "C" in pressed and mapping["C"] == NOTHING:
+            self.hidden |= pressed & self.DIRECTIONS - self.passed
+        self.hidden &= pressed
+        self.passed = pressed - self.hidden
+        return self.passed
+
+
 def pad_state(pressed, mapping, sticks):
     """What the Xbox pad shows: {(type, code): value}.
 
@@ -399,6 +421,7 @@ class Pad:
     def __init__(self, control, rumble):
         self.control, self.rumble = control, rumble
         self.sent, self.fd = {}, create_pad()
+        self.shortcuts = Shortcuts()
         self.awake = stay_awake()
         control.also[self.fd] = self.read
         control.on_test = rumble.test
@@ -426,7 +449,8 @@ class Pad:
 
     def show(self, pressed, sticks):
         sticks = outside_deadzone(sticks, self.control.settings["deadzone"])
-        state = pad_state(pressed, self.control.map, sticks)
+        mapping = self.control.map
+        state = pad_state(self.shortcuts.for_game(pressed, mapping), mapping, sticks)
         emit(self.fd, [(*key, value) for key, value in state.items()
                        if self.sent.get(key) != value])
         self.sent = state

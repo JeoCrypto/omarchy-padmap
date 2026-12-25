@@ -50,6 +50,20 @@ class Mapping(unittest.TestCase):
         self.assertEqual(s.checked_map({"GL": "A"})["B"], "A")
 
 
+class HoldingC(unittest.TestCase):
+    def test_the_game_misses_only_directions_pressed_with_c(self):
+        keep = s.Shortcuts()
+        for pressed, seen in (({"Up", "A"}, {"Up", "A"}),
+                              ({"Up", "A", "C"}, {"Up", "A", "C"}),
+                              ({"Up", "A", "C", "Left"}, {"Up", "A", "C"}),
+                              ({"Left", "A"}, {"A"}),  # C let go first
+                              (set(), set()), ({"Left"}, {"Left"})):
+            self.assertEqual(keep.for_game(pressed, s.DEFAULT_MAP), seen, pressed)
+
+    def test_a_c_that_sends_something_is_an_ordinary_button(self):
+        self.assertEqual(s.Shortcuts().for_game({"C", "Up"}, {**s.DEFAULT_MAP, "C": "A"}), {"C", "Up"})
+
+
 class Reports(unittest.TestCase):
     def test_wireless(self):
         calibration = s.Calibration()

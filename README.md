@@ -90,6 +90,16 @@ The back buttons GL and GR, Capture and C do nothing until you give them an Xbox
 
 ## Keys
 
+On the controller, with the d-pad while you hold **C**:
+
+| Buttons | Action |
+|---|---|
+| C + ↑ | Bring Xbox Cloud Gaming to the front, full screen |
+| C + ↓ | Leave full screen |
+| C + → / ← | Move it to the next / previous screen |
+
+These need the bar button, and work while C sends nothing, as it does at first. The game doesn't see the d-pad while you hold C. `padmap-ctl game front`, `window`, `next` and `previous` do the same from a script or a key.
+
 In the window:
 
 | Key | Action |

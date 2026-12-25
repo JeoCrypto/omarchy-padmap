@@ -93,6 +93,104 @@ class Ctl(unittest.TestCase):
             self.assertEqual(ctl.wait(5), 0)
 
 
+FAKE_HYPRCTL = """#!/usr/bin/python3 -I
+import json, os, sys
+if sys.argv[1] == "dispatch":
+    with open(os.environ["CALLS"], "a") as file:
+        file.write(sys.argv[2] + "\\n")
+    print("ok")
+else:
+    print(os.environ[sys.argv[1].upper()])
+"""
+
+
+class Game(Ctl):
+    """Shortcuts on the controller, against a Hyprland that only takes notes."""
+
+    def setUp(self):
+        super().setUp()
+        folder = os.path.dirname(self.folder)
+        with open(os.path.join(folder, "hyprctl"), "w", encoding="utf-8") as file:
+            file.write(FAKE_HYPRCTL)
+        os.chmod(file.name, 0o755)
+        self.calls = os.path.join(folder, "calls")
+        self.env.update(PATH=folder, CALLS=self.calls, XDG_RUNTIME_DIR=folder,
+                        MONITORS=json.dumps([{"id": 0, "name": "eDP-1"}, {"id": 1, "name": "HDMI-A-1"}]))
+        self.windows(0)
+
+    def windows(self, full, name="chrome-www.xbox.com__en-US_play-Default"):
+        self.env["CLIENTS"] = json.dumps([
+            {"address": "0x1", "class": "foot", "monitor": 0, "focusHistoryID": 0},
+            {"address": "0x2", "class": name, "monitor": 1, "focusHistoryID": 1,
+             "fullscreen": full, "fullscreenClient": full}])
+
+    def called(self):
+        """What Hyprland was asked since last time, by dispatcher."""
+        if not os.path.exists(self.calls):
+            return []
+        with open(self.calls, encoding="utf-8") as file:
+            lines = file.read().splitlines()
+        os.remove(self.calls)
+        for line in lines:
+            self.assertIn('"address:0x2"', line)
+        return [line.split("(")[0].removeprefix("hl.dsp.") for line in lines]
+
+    def test_actions(self):
+        for full, action, expected in (
+                (0, "front", ["focus", "window.fullscreen_state"]), (2, "front", ["focus"]),
+                (2, "window", ["window.fullscreen_state", "focus"]), (0, "window", ["focus"]),
+                (0, "next", ["window.move", "focus"]),
+                (2, "previous", ["window.fullscreen_state", "window.move",
+                                 "window.fullscreen_state", "focus"])):
+            self.windows(full)
+            self.assertEqual(self.run_ctl("game", action).stderr, "")
+            self.assertEqual(self.called(), expected, (full, action))
+        self.windows(0, "chrome-example.com__-Default")
+        self.assertEqual(self.run_ctl("game", "front").returncode, 1)
+        self.assertEqual(self.called(), [])
+
+    def test_two_watches_act_once(self):
+        control = self.serve()
+        watches = []
+        for _ in range(2):
+            ctl = subprocess.Popen([CTL, "watch"], env=self.env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            self.addCleanup(ctl.wait, 5)
+            self.addCleanup(ctl.kill)
+            self.addCleanup(ctl.stdout.close)
+            self.addCleanup(ctl.stdin.close)
+            while not json.loads(ctl.stdout.readline())["running"]:
+                pass
+            watches.append(ctl)
+
+        def press(*buttons):
+            control.publish(True, frozenset(buttons))
+
+        def settle(ctl, level):
+            control.show_battery(level)
+            while json.loads(ctl.stdout.readline())["battery"] != level:
+                pass
+        press("Up")
+        press("C", "Up")  # held from before, so not asked for
+        press("C")
+        press("C", "Right")
+        press("C", "Right", "A")
+        press()
+        for ctl in watches:
+            settle(ctl, 50)
+        self.assertEqual(self.called(), ["window.move", "focus"])
+        # When the first one ends, the other takes over.
+        watches[0].kill()
+        watches[0].wait(5)
+        press("C", "Up")
+        press()
+        settle(watches[1], 60)
+        self.assertEqual(self.called(), ["focus", "window.fullscreen_state"])
+        control.settings["profiles"]["Default"]["C"] = "A"
+        press("C", "Up")
+        settle(watches[1], 70)
+        self.assertEqual(self.called(), [])
+
 
 class Languages(unittest.TestCase):
     def test_the_panel_speaks_every_language_the_window_does(self):
